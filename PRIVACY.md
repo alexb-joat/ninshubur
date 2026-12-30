@@ -171,8 +171,9 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   like a name and is only close to it (a surname joined on, a middle name) is listed and left. The same is done
   to the explorer's hand-off files (`explorer/out/`, otherwise kept for 14 days of writing) and to the order
   sheets and item lists under `feeds/` in the data folder. A later reading does not store a row again when a
-  field of it is the forgotten person; a row that only mentions them inside a longer text can come back, so run
-  `forget` again then. **Not reached:** files you exported elsewhere (with `--out`, a download from the web page,
+  field of it is the forgotten person, and in a row that only mentions them inside a longer text it replaces the
+  name again (names of 2 to 8 words). The explorer does not know the list: a page it reads again puts its records,
+  names included, into a new hand-off file, so run `forget` again to clean that. **Not reached:** files you exported elsewhere (with `--out`, a download from the web page,
   a copy), other kinds of file, a name inside a web address or written with other spacing, and the explorer's
   other files and logs. `forget company` does not go through order rows.
 - **Erasure in result feeds.** The Atom and JSON-lines feeds (suggestions and order rows) are filtered by a wider

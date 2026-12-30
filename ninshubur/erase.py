@@ -329,6 +329,10 @@ class Forgotten:
             return False
         return one(self.conn, f"SELECT 1 AS x FROM forgotten WHERE mark IN ({','.join('?' * len(marks))}) LIMIT 1", marks) is not None  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
 
+    def has_person(self, name: str) -> bool:
+        """Whether exactly these words are a forgotten person's name; ``has`` also looks behind a title ("Dr")."""
+        return one(self.conn, "SELECT 1 AS x FROM forgotten WHERE mark=?", (self._mark("person", f"name:{person_norm(name)}"),)) is not None
+
     def blocks(self, item: Any) -> bool:
         """True for a hiring item whose company is forgotten: the item is the company's record, so it is not stored. The company
         is read where ``Resolver.resolve`` reads it: ``company``, ``org`` (a job the explorer found), else the board's name."""
