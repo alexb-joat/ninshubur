@@ -45,7 +45,7 @@ def try_block() -> list[str]:
 
 def test_the_pitch_names_the_four_policies_in_one_line():
     pitch = next(x for x in FIRST.splitlines() if x.startswith("**A general, policy-first crawler"))
-    for words in ("allowlisted sources", "trust tiers", "declared fields only", "raw pages never stored by a crawl", "hostile input quarantined"):
+    for words in ("allowlisted sources", "trust tiers", "declared fields only", "raw pages never stored by a crawl", "input a detector flags held back"):
         assert words in pitch, words
 
 
