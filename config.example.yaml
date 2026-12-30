@@ -98,6 +98,8 @@ sources:
     adapter: hn
     # A "Who is hiring?" comment becomes a hiring item when it names one of the role terms; without role_terms, the
     # built-in sales, growth and marketing terms. For engineering roles, e.g. role_terms: [engineer, developer, software].
+    # Of the threads' comments only job ads and requests to hire are stored. keep_talk: true also stores small talk that
+    # shows no contact and no word of offering work; more comments of private people get through with it (PRIVACY.md).
     params: {whoishiring: true, freelancer_threads: true, show_hn_queries: [lead generation, outbound]}
     trust:
       tier: 2

@@ -73,32 +73,39 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   (`policy.allow_store`). Each record also has its role at the event, its source, its legal basis and its dates.
   One source makes such records today: the public speaker and sponsor pages of
   event websites (below). City level only: no street, postcode or coordinates.
-- **Text is kept as it was written, and it can hold anything.** The field list above does not filter the text
+- **Text is kept as it was written, except phone numbers in Hacker News comments (below), and it can hold
+  anything.** The field list above does not filter the text
   of a posting or a comment. A Hacker News comment that is stored is stored up to its first 4,000 characters,
-  with its author's username: a company's post with its application address, a request for a freelancer with
-  the address to reply to, and also any question or reply in those threads. If a person wrote an e-mail
-  address, a phone number, a home address or a date of birth, it is stored too. A job posting can name a
-  recruiter. These texts have no 12-month limit.
-- **A comment recognised as a person offering their own work is not stored. The filter misses some.** It
-  looks for a Hacker News comment in which someone offers themselves, their team or their agency. One it
-  recognises is dropped before anything is written: no text, no username, no board link. Only a count goes to
-  `logs/policy.jsonl`. It goes by English wording: "SEEKING WORK" at the head of the comment (or in capitals
-  before a "|"); the lines of the "Who wants to be hired?" form, such as "Willing to relocate:"; and phrases
-  such as "I'm looking for a role", "available for freelance work", "hire me", "my wife is looking for a job".
-  In a comment with no word of someone who hires, an email address or a phone number is enough, unless the
-  comment says "we" or looks for somebody. Anyone's address counts, not only the writer's, and most runs of
-  nine or more digits, spaces and dashes count as a phone number, an arXiv number for example. An address
-  written as "name [at] site" is missed, and a contact in a comment that also says "we" or "salary" is mostly
-  kept. A comment shaped like a job post ("Company | Role | ...") is judged by fewer of these. **Do not count
-  on this to keep people's contacts out.** It was tested in December 2026 on three sets of invented comments.
-  In the author's set it kept 6 of 60 personal offers, half of them from small teams, and dropped 3 of 60
-  harmless comments, one of them a company's job post. In a second reader's set it kept 22 of 60 offers and
-  dropped 9 of 60 harmless comments. In a third set, written by a reader who had not seen the filter, it kept
-  14 of 30 offers and dropped 6 of 30 harmless comments; this was measured after two changes that the same
-  reader had asked for (before them it kept 15 and dropped 6). None of these is a rate for real threads. **An
-  offer in another language than English passes unless it holds an email address or a phone number**, and even
-  then it can be missed. What it misses is stored like any comment. It can also take a comment for a
-  self-offer that is none; a new one is then not stored.
+  with its author's username: a company's post with its application address, or a request for a freelancer
+  with the address to reply to. If somebody wrote an e-mail address, a home address or a date of birth in it,
+  that is stored too. A job posting can name a recruiter. These texts have no 12-month limit.
+- **Of the comments in the Hacker News hiring threads, only those that read as a company's job ad or as a
+  request to hire are stored. Some comments of private people still get through.** Everything else is dropped
+  before anything is written, small talk and questions too: no text, no username, no board link. Only counts go
+  to `logs/policy.jsonl` (`self_offer_skipped` for a recognised personal offer, `unclear_comment_skipped` for
+  the rest); one with a suspicious code snippet also leaves hashes of its address and text, so that it counts
+  against its source once. It goes by lists of words in about a dozen languages; a comment in another
+  language is mostly dropped, and so is one that leaves a doubt. **This also drops real ads and requests**,
+  above all short ones, those written by one person ("my shop needs ...") and many ads with words that a
+  person who seeks work also uses, among them "Looking for a new challenge?", "If you want a role ...", "our users are nurses who
+  need work", "we are not hiring juniors", "we help clinics find clients". The two can't be told apart by such
+  words, and then the ad is given up rather than a private person's comment stored. On
+  three sets of invented comments (December 2026) it stored 0 of 150 personal offers, and dropped 9 of 35 job
+  ads, 4 of 11 requests and 102 of 104 other comments.
+  The rule was shaped after an earlier version had been counted on the same sets, and comments written to
+  get past it did: 11 of 36 in the last such try, 17 of 110 in all three. A person who writes like a
+  company ("Name | Role | City | Hybrid"), or who gives an address such as `jobs@` or `hr@`, can be stored as
+  one, with name and address: an offer worded exactly like a company's ad cannot be told from it. None of these is a rate for real threads. **Do not count on this to keep people's contacts
+  out.**
+- **Phone numbers in a stored Hacker News comment are replaced by `[phone]`.** A number of seven digits, one
+  written in words and one inside most links are not seen, and now and then another number is taken for a
+  phone number. E-mail addresses stay, because applicants need them. A comment
+  stored by an earlier version keeps its number until it is read again as an ad or a request. Then its text and
+  title are rewritten, but an old title that held the number stays in the change history (`item_changes`).
+- **An upgrade removes no comment.** Offers that an earlier version missed, and the small talk it stored, stay
+  with no time limit. `ninshubur sweep` finds only the offers it recognises, and no command lists the rest.
+- **`keep_talk: true` in the source's `params` also stores small talk** in which no contact and no word of
+  offering work is found. It is off by default. On the same sets it let 4 of 150 personal offers through.
 - **Recognised comments that are already stored are kept until you delete them.** The hourly sweep never
   does. A later fetch does not update them, so an edit their author makes does not reach your copy.
   `ninshubur status` and `ninshubur run` count them. `ninshubur sweep --dry-run` lists them, the words that
@@ -236,7 +243,7 @@ All of it is in your data folder (`~/.ninshubur` unless you set another).
 | Where | What | How long |
 |---|---|---|
 | `ninshubur.db`, person records | the fields under Person data | 12 months after the last sighting |
-| `ninshubur.db`, items | posting and comment titles and texts, Hacker News usernames | **no limit** (a recognised self-offer is not stored; one stored earlier is kept until you run `ninshubur sweep` and agree, or `forget` its writer) |
+| `ninshubur.db`, items | posting and comment titles and texts, Hacker News usernames | **no limit** (of the comments in the hiring threads only job ads and requests to hire are stored, as far as the filter tells them apart; a recognised self-offer stored earlier is kept until you run `ninshubur sweep` and agree, or `forget` its writer) |
 | `ninshubur.db`, snapshots | earlier copies of what a source listed | 30 days; the newest of each source stays |
 | `ninshubur.db`, suggestions, feedback, qualify answers | your notes and Ninshubur's texts; a suggestion can give a Hacker News username | no limit (the name of a swept or forgotten person record is replaced) |
 | `ninshubur.db`, other tables | link addresses, `robots.txt` texts, the hashed forgotten list | no age limit |

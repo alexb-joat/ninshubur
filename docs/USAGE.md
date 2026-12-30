@@ -571,7 +571,7 @@ When part of `boards.yaml` can't be read (another character set, broken YAML, an
 Only `boards.greenhouse.io`, `job-boards.greenhouse.io`, `jobs.ashbyhq.com` and `jobs.lever.co` links count. EU
 Greenhouse boards (`job-boards.eu.greenhouse.io`) are left out, since the adapter's API host may not serve them,
 and Workable, Teamtailor or Recruitee links have no adapter. Links HN cut short with "..." are skipped; comments
-recognised as a person offering their own work, or tainted by the detectors, give none.
+that are not stored (only job ads and requests to hire are), or that the detectors tainted, give none.
 
 `ninshubur explore reach --only boards` (section 6d) reads the same links with the same extractor, but probes up to
 10 boards on its own and prints YAML for you to paste. `sources boards` fetches nothing until you pick one.
@@ -1860,8 +1860,9 @@ If another program is reading the database at that moment, the rows are deleted 
   daemon's comes later, see `clock_jump` in section 8e) deletes person
   records not seen for 12 months, snapshots older than 30 days (each source's newest one is kept, however old), quarantine rows older than 90 days and saved
   evaluation pages older than 90 days. This hourly sweep does not delete stored Hacker News comments in which
-  a person offers their own work; only `ninshubur sweep`, typed by you, does, or `forget person` for those that name the person. New ones it recognises are not stored, but the filter
-  misses some ([PRIVACY.md](../PRIVACY.md) says how they are recognised and how often it missed).
+  a person offers their own work; only `ninshubur sweep`, typed by you, does, or `forget person` for those that name the person. Of new comments only
+  job ads and requests to hire are stored. Some offers get through, and some ads are lost, among them any with words such as "Looking for a new
+  challenge?", "we are not hiring juniors" or "we help clinics find clients" ([PRIVACY.md](../PRIVACY.md) says how they are told apart and how often that failed).
   `ninshubur sweep --dry-run` lists them and the number of rows without deleting; `ninshubur sweep` asks, then deletes.
   The numbers are policy `retention`; your `~/.ninshubur/policy.yaml` can shorten them, never lengthen.
   A shorter `months` reaches a stored person record only when that person is seen again.
