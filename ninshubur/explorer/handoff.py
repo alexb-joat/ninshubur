@@ -32,6 +32,7 @@ it takes nothing away.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -50,7 +51,7 @@ from .. import detectors, money
 from .. import orders as order_files
 from ..adapters.base import AdapterSpec
 from ..config import Config, SourceConfig
-from ..db import one, rows
+from ..db import one, rows, write_lock
 from ..erase import Forgotten, person_norm
 from ..ingest import Ingestor
 from ..items import DateRef, Item, item_uid
@@ -188,9 +189,16 @@ def order_record_id(order: order_files.Order, fields: dict, site: str, start: st
 
 
 # -- the explorer's side --------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class NotWritten:
+    """The answer of ``on_records`` when a page's records are not all in the file for a reason that passes (a full disk, a file at its
+    cap): the page is to be read again from ``since`` on. A record refused for what it says is not such a reason."""
+    since: float
+
+
 class Writer:
     """Appends records to today's file. Never raises into the explorer's cycle: a full disk or a capped file stops
-    writing and says so in the explorer log."""
+    writing and says so in the explorer log. What was appended is safe once ``sync`` says so."""
 
     def __init__(self, home: Path, log: JsonlLog, now: Callable[[], float] = time.time):
         self.dir = out_dir(home)
@@ -200,6 +208,8 @@ class Writer:
         self.refused = 0
         self.reasons: dict[str, int] = {}  # why records were refused: the reader's reason codes, line_too_long, file_full
         self.failed: str | None = None
+        self.put_off = 0        # records not written for a reason that passes: the disk, or the file's cap
+        self._unsynced: Path | None = None
 
     def _path(self) -> Path:
         return self.dir / (time.strftime("%Y-%m-%d", time.gmtime(self.now())) + ".jsonl")
@@ -236,6 +246,7 @@ class Writer:
     def _append(self, records: list[dict]) -> None:
         if self.failed or not records:
             self.refused += len(records) if self.failed else 0
+            self.put_off += len(records) if self.failed else 0
             return
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
@@ -244,8 +255,9 @@ class Writer:
             fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
             try:
                 size = os.fstat(fd).st_size
+                self._unsynced = path
                 if size and os.pread(fd, 1, size - 1) != b"\n":  # a line torn by a kill: end it, so the next stands alone
-                    os.write(fd, b"\n")
+                    _write_all(fd, b"\n")
                     size += 1
                 for r in records:
                     line = (json.dumps(r, ensure_ascii=False) + "\n").encode()
@@ -253,22 +265,60 @@ class Writer:
                         self.refused += 1
                         why = "line_too_long" if len(line) > MAX_LINE else "file_full"
                         self.reasons[why] = self.reasons.get(why, 0) + 1
+                        self.put_off += why == "file_full"
                         continue
-                    os.write(fd, line)
+                    _write_all(fd, line)
                     size += len(line)
                     self.written += 1
             finally:
                 os.close(fd)
             self._prune()
         except OSError as e:
-            self.failed = f"{type(e).__name__}: {e.strerror or e}"
             self.refused += len(records)
-            self.log.write({"event": "handoff_write_failed", "detail": self.failed[:200]})
+            self.put_off += len(records)
+            self._fail(e)
+
+    def _fail(self, e: OSError) -> None:
+        self.failed = f"{type(e).__name__}: {e.strerror or e}"
+        self.log.write({"event": "handoff_write_failed", "detail": self.failed[:200]})
+
+    def sync(self) -> bool:
+        """Have the disk keep what was appended since the last call. False when it can't: some errors show only here."""
+        path, self._unsynced = self._unsynced, None
+        if path is None:
+            return True
+        try:
+            fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError as e:
+            self._fail(e)
+            return False
+        with contextlib.suppress(OSError):  # a new file's name is in its folder, which not every system can sync
+            fd = os.open(self.dir, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        return True
+
+    def try_again_at(self) -> float:
+        """From when the records that were put off have a chance: the next run after a failed write, tomorrow's file after a full one."""
+        now = self.now()
+        return now if self.failed else now - now % 86400 + 86400
 
     def _prune(self) -> None:
         files = sorted(p for p in self.dir.iterdir() if FILE_NAME.match(p.name))
         for p in files[:-KEEP_DAYS]:
             p.unlink(missing_ok=True)
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    """A disk that is nearly full takes part of a write and calls it no error; the rest then says why it can't."""
+    while data:
+        data = data[os.write(fd, data):]
 
 
 # -- main Ninshubur's side ------------------------------------------------------------------------------------------
@@ -512,8 +562,7 @@ def _replace(conn: sqlite3.Connection, item: Item, order: order_files.Order) -> 
         if order_files.thing(order, {n: v for n, v in (old.get("fields") or {}).items() if n not in elsewhere}) == what:
             same.append(r["id"])
     if len(same) == 1:
-        with conn:
-            conn.execute("UPDATE items SET uid=? WHERE id=?", (item.uid, same[0]))
+        conn.execute("UPDATE items SET uid=? WHERE id=?", (item.uid, same[0]))
 
 
 class _Orders:
@@ -553,7 +602,10 @@ class Inbox:
     A file is known by its name and the fingerprint of its first line. When the explorer's folder is cleared and
     today's file is written again, the new file is shorter than the offset, or its first line differs, or the offset
     no longer falls just after a line end: main reads it from its start and logs one ``explorer_inbox_reset`` line.
-    A line read again that way is an update of the item main already has (items are keyed by their uid)."""
+    A line read again that way is an update of the item main already has (items are keyed by their uid).
+
+    Each record is stored in one transaction with the place reached in the file, so a kill between two lines, or inside one, makes the
+    next read go on where this one stopped. Read twice, an old line could bring back a row that a later line had replaced."""
 
     def __init__(self, conn: sqlite3.Connection, policy: Policy, home: Path, *, ingestor: Ingestor | None = None,
                  now: Callable[[], float] = time.time):
@@ -601,6 +653,13 @@ class Inbox:
                                     WHERE i.source=? AND i.kind='event' AND i.url=? AND i.title=? AND i.tainted=0""",
                                  (at, SOURCE.name, item.url, item.title))
         return any(_same_showing(item.attrs, json.loads(x[0] or "{}")) for x in same)
+
+    def _save_place(self, name: str, offset: int, lines: int, stored: int, bad: int, head: str | None) -> None:
+        """Note how far file ``name`` is read, and add to its counts."""
+        self.conn.execute("""INSERT INTO explorer_inbox(file, offset, lines, stored, bad, at, head) VALUES (?,?,?,?,?,?,?)
+                             ON CONFLICT(file) DO UPDATE SET offset=excluded.offset, lines=lines+excluded.lines,
+                               stored=stored+excluded.stored, bad=bad+excluded.bad, at=excluded.at,
+                               head=COALESCE(excluded.head, head)""", (name, offset, lines, stored, bad, self.now(), head))
 
     def read(self, cfg: Config, *, dry_run: bool = False) -> InboxReport:
         """Read what the explorer wrote since last time into main's database (``dry_run``: count, store nothing)."""
@@ -678,8 +737,10 @@ class Inbox:
                 continue
             rep.files += 1
             budget -= cut
-            bad_before, n_stored = rep.bad, 0
+            at_line, n_lines, n_stored, saved = start, 0, 0, (0, 0, rep.bad)   # saved: the counts the table has
             for raw in chunk[:cut].split(b"\n")[:-1]:
+                at_line += len(raw) + 1
+                n_lines += 1
                 if not raw.strip():
                     continue
                 rep.lines += 1
@@ -721,26 +782,23 @@ class Inbox:
                 if dry_run:
                     n_stored += 1
                     continue
-                if order is not None:
-                    if r.get("again"):
-                        _replace(self.conn, item, order)
-                    _keep_from_other_pages(self.conn, item, order)
                 if not source_ready:
                     ing = ing or Ingestor(self.conn, self.policy, cfg, self.home, now=self.now)
                     ing.ensure_source(SOURCE, SPEC)
                     source_ready = True
-                created = ing._store_item(item, SOURCE, float(r["found_at"]), held=True)
+                n_stored += 1
+                with write_lock(self.conn):
+                    if order is not None:
+                        if r.get("again"):
+                            _replace(self.conn, item, order)
+                        _keep_from_other_pages(self.conn, item, order)
+                    created = ing._store_item(item, SOURCE, float(r["found_at"]), held=True)
+                    self._save_place(name, at_line, n_lines - saved[0], n_stored - saved[1], rep.bad - saved[2], head)
+                saved = (n_lines, n_stored, rep.bad)
                 rep.stored += int(created)
                 rep.updated += int(not created)
-                n_stored += 1
             if not dry_run:
-                with self.conn:
-                    self.conn.execute("""INSERT INTO explorer_inbox(file, offset, lines, stored, bad, at, head) VALUES (?,?,?,?,?,?,?)
-                                         ON CONFLICT(file) DO UPDATE SET offset=excluded.offset, lines=lines+excluded.lines,
-                                           stored=stored+excluded.stored, bad=bad+excluded.bad, at=excluded.at,
-                                           head=COALESCE(excluded.head, head)""",
-                                      (name, start + cut, chunk[:cut].count(b"\n"), n_stored, rep.bad - bad_before, self.now(),
-                                       head))
+                self._save_place(name, start + cut, n_lines - saved[0], n_stored - saved[1], rep.bad - saved[2], head)
                 self.offsets[name] = start + cut
         if rep.lines and not dry_run:  # once per batch the explorer handed off, not per tick: what main took and what it refused
             self.log.write({"event": "explorer_inbox", "files": rep.files, "lines": rep.lines, "stored": rep.stored,

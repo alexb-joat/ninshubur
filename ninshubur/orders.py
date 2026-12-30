@@ -990,6 +990,27 @@ def ran_stretches(home: Path) -> dict[str, list[tuple[float, float]]]:
     return out
 
 
+def pauses(home: Path) -> dict[str, list[tuple[float, float]]]:
+    """Order id -> the times in which the order did not run between two stretches in which it did, from the change that ended the one to
+    the change that began the next, oldest first (whole seconds, cut, as the log has them). A pause that has not ended is not among them."""
+    out: dict[str, list[tuple[float, float]]] = {}
+    ended: dict[str, float] = {}
+    runs: set[str] = set()
+    for r in history(read_audit(home))[0]:
+        oid, at = r.get("order"), _ts(r.get("ts"))
+        if not isinstance(oid, str) or at is None:
+            continue
+        if r.get("state") != "running":
+            if oid in runs:
+                runs.discard(oid)
+                ended[oid] = at
+        elif oid not in runs:
+            runs.add(oid)
+            if oid in ended:
+                out.setdefault(oid, []).append((ended.pop(oid), at))
+    return out
+
+
 def stop_met(order: Order, home: Path, now: float) -> str | None:
     """Which of the order's stop rules is met now (a plain line), or None. Different records are counted (``different``), from the hand-off
     files the explorer still keeps (14 days) since the order's current stretch of running began; days are counted from that moment too.
@@ -1287,7 +1308,7 @@ def running_unmet(home: Path, now: float) -> list[Order]:
 
 
 __all__ = ["AUDIT", "BACKUPS", "MAX_PAGES_PER_DAY", "ORDERS_DIR", "STATES", "Busy", "Order", "OrderError", "Outcome", "apply",
-           "copy_of", "edited", "exclusive", "finish_met", "load", "load_all", "load_running", "load_with_sha", "parse", "path_for", "preview",
+           "copy_of", "edited", "exclusive", "finish_met", "load", "load_all", "load_running", "load_with_sha", "parse", "path_for", "pauses", "preview",
            "different", "ran_stretches", "read_audit", "read_file", "record_lines", "records_since", "register", "render",
            "running_since", "running_unmet", "skeleton", "stop_met",
            "undo", "unread_by_main", "with_state"]
