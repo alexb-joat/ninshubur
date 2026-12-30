@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""Does a Hacker News comment offer its writer's own work (a person, or their team or agency)?
+"""Which Hacker News comments are stored: a company's job ad and a request to hire (``sort_comment``), nothing else.
 
-Such a comment is not stored at all (``ingest``). Ones stored before are removed only by a person: ``ninshubur sweep`` or
-``forget person``; the hourly sweep leaves them. Dropping
-is chosen over redacting because nothing here reads them, and no pattern finds a name or a home address in running text.
+One of its checks, and the whole rule for comments already stored, is ``is_self_offer``: does the comment offer its
+writer's own work (a person, or their team or agency)? Ones stored before are removed only by a person: ``ninshubur sweep``
+or ``forget person``; the hourly sweep leaves them. Dropping is chosen over redacting because nothing here reads them, and
+no pattern finds a name or a home address in running text. The rest of this text is about ``is_self_offer``.
 
 The patterns are English and follow the threads' own habits: the "SEEKING WORK" header, the "Who wants to be hired?" form,
 and first-person phrases. Then, only in a text without a word of someone who hires, wider wordings, and the writer's own
 address or number in a comment that says no "we" (this can drop a harmless reply that gives an address: missing a person is
-the worse mistake). A self-offer worded another way, or in another language without an address, is kept. A company's post that only mentions the words
+the worse mistake). It misses a self-offer worded another way, or in another language without an address. A company's post
+that only mentions the words
 ("no SEEKING WORK replies") is not one, and a post shaped "Company | Role | ..." is judged by the
 "SEEKING WORK" header and, when it has no hiring words, by "I am ..." phrases.
 """
