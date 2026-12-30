@@ -111,3 +111,9 @@ def test_a_large_file_of_slips_is_read_quickly():
     t = time.process_time()
     assert ok(body, "/public") and not ok(body, "/s11999")
     assert time.process_time() - t < 3.0
+
+
+@pytest.mark.parametrize("name", ["Ninshubur", "NinshuburBot", "Ninshubur/0.3.1", "*"])
+@pytest.mark.parametrize("value,delay", [("10", 10.0), ("10s", 10.0), ("1,5", 1.5), ("2 min", 120.0)])
+def test_a_delay_with_a_unit_counts_however_the_group_names_us(name, value, delay):
+    assert RobotsCache.evaluate(f"User-agent: {name}\nCrawl-delay: {value}\n", 200, f"https://{HOST}/x") == (True, delay)

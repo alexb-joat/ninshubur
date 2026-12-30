@@ -815,7 +815,7 @@ class RobotsCache:
         # can only refuse or slow down.
         named = _named_rules_once(body, token, slips)
         if named is not None:
-            own = robots_groups("\n".join([f"User-agent: {token}", *named]))
+            own = robots_groups("\n".join([f"User-agent: {token}", *named]), slips=slips)
             allowed = allowed and robots_allows([r for g in own for r in g.rules], url)
             own_delay = max((g.delay for g in own if g.delay is not None), default=0.0)
             if own_delay > (delay or 0.0):
