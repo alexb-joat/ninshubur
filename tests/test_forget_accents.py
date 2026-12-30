@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """An accented name typed one way (one character, or a letter and a combining mark) is forgotten where it is stored the
 other way."""
 import json

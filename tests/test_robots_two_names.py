@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A robots.txt that names Ninshubur in two ways: what one name is refused is not opened by an Allow under another."""
 import pytest
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A ``forget`` stopped after its database part: the files may still name the person, and ``status`` says so until the same
 ``forget`` is run again."""
 import json
