@@ -51,7 +51,7 @@ from .. import detectors, money
 from .. import orders as order_files
 from ..adapters.base import AdapterSpec
 from ..config import Config, SourceConfig
-from ..db import one, rows
+from ..db import one, rows, write_lock
 from ..erase import Forgotten, person_norm
 from ..ingest import Ingestor
 from ..items import DateRef, Item, item_uid
@@ -562,8 +562,7 @@ def _replace(conn: sqlite3.Connection, item: Item, order: order_files.Order) -> 
         if order_files.thing(order, {n: v for n, v in (old.get("fields") or {}).items() if n not in elsewhere}) == what:
             same.append(r["id"])
     if len(same) == 1:
-        with conn:
-            conn.execute("UPDATE items SET uid=? WHERE id=?", (item.uid, same[0]))
+        conn.execute("UPDATE items SET uid=? WHERE id=?", (item.uid, same[0]))
 
 
 class _Orders:
@@ -603,7 +602,10 @@ class Inbox:
     A file is known by its name and the fingerprint of its first line. When the explorer's folder is cleared and
     today's file is written again, the new file is shorter than the offset, or its first line differs, or the offset
     no longer falls just after a line end: main reads it from its start and logs one ``explorer_inbox_reset`` line.
-    A line read again that way is an update of the item main already has (items are keyed by their uid)."""
+    A line read again that way is an update of the item main already has (items are keyed by their uid).
+
+    Each record is stored in one transaction with the place reached in the file, so a kill between two lines, or inside one, makes the
+    next read go on where this one stopped. Read twice, an old line could bring back a row that a later line had replaced."""
 
     def __init__(self, conn: sqlite3.Connection, policy: Policy, home: Path, *, ingestor: Ingestor | None = None,
                  now: Callable[[], float] = time.time):
@@ -651,6 +653,13 @@ class Inbox:
                                     WHERE i.source=? AND i.kind='event' AND i.url=? AND i.title=? AND i.tainted=0""",
                                  (at, SOURCE.name, item.url, item.title))
         return any(_same_showing(item.attrs, json.loads(x[0] or "{}")) for x in same)
+
+    def _save_place(self, name: str, offset: int, lines: int, stored: int, bad: int, head: str | None) -> None:
+        """Note how far file ``name`` is read, and add to its counts."""
+        self.conn.execute("""INSERT INTO explorer_inbox(file, offset, lines, stored, bad, at, head) VALUES (?,?,?,?,?,?,?)
+                             ON CONFLICT(file) DO UPDATE SET offset=excluded.offset, lines=lines+excluded.lines,
+                               stored=stored+excluded.stored, bad=bad+excluded.bad, at=excluded.at,
+                               head=COALESCE(excluded.head, head)""", (name, offset, lines, stored, bad, self.now(), head))
 
     def read(self, cfg: Config, *, dry_run: bool = False) -> InboxReport:
         """Read what the explorer wrote since last time into main's database (``dry_run``: count, store nothing)."""
@@ -728,8 +737,10 @@ class Inbox:
                 continue
             rep.files += 1
             budget -= cut
-            bad_before, n_stored = rep.bad, 0
+            at_line, n_lines, n_stored, saved = start, 0, 0, (0, 0, rep.bad)   # saved: the counts the table has
             for raw in chunk[:cut].split(b"\n")[:-1]:
+                at_line += len(raw) + 1
+                n_lines += 1
                 if not raw.strip():
                     continue
                 rep.lines += 1
@@ -771,26 +782,23 @@ class Inbox:
                 if dry_run:
                     n_stored += 1
                     continue
-                if order is not None:
-                    if r.get("again"):
-                        _replace(self.conn, item, order)
-                    _keep_from_other_pages(self.conn, item, order)
                 if not source_ready:
                     ing = ing or Ingestor(self.conn, self.policy, cfg, self.home, now=self.now)
                     ing.ensure_source(SOURCE, SPEC)
                     source_ready = True
-                created = ing._store_item(item, SOURCE, float(r["found_at"]), held=True)
+                n_stored += 1
+                with write_lock(self.conn):
+                    if order is not None:
+                        if r.get("again"):
+                            _replace(self.conn, item, order)
+                        _keep_from_other_pages(self.conn, item, order)
+                    created = ing._store_item(item, SOURCE, float(r["found_at"]), held=True)
+                    self._save_place(name, at_line, n_lines - saved[0], n_stored - saved[1], rep.bad - saved[2], head)
+                saved = (n_lines, n_stored, rep.bad)
                 rep.stored += int(created)
                 rep.updated += int(not created)
-                n_stored += 1
             if not dry_run:
-                with self.conn:
-                    self.conn.execute("""INSERT INTO explorer_inbox(file, offset, lines, stored, bad, at, head) VALUES (?,?,?,?,?,?,?)
-                                         ON CONFLICT(file) DO UPDATE SET offset=excluded.offset, lines=lines+excluded.lines,
-                                           stored=stored+excluded.stored, bad=bad+excluded.bad, at=excluded.at,
-                                           head=COALESCE(excluded.head, head)""",
-                                      (name, start + cut, chunk[:cut].count(b"\n"), n_stored, rep.bad - bad_before, self.now(),
-                                       head))
+                self._save_place(name, start + cut, n_lines - saved[0], n_stored - saved[1], rep.bad - saved[2], head)
                 self.offsets[name] = start + cut
         if rep.lines and not dry_run:  # once per batch the explorer handed off, not per tick: what main took and what it refused
             self.log.write({"event": "explorer_inbox", "files": rep.files, "lines": rep.lines, "stored": rep.stored,

@@ -310,3 +310,37 @@ def test_a_store_of_0_3_2_works_on(home, monkeypatch):
     assert s.run() == ["/list"] and titles(s) == ["north", "old"] and s.run(DAY) == []
     assert not [r for r in read_jsonl(home / "explorer" / "logs" / "explorer.jsonl") if r["event"] == "cycle_error"]
     s.main.close()
+
+
+# -- main's side: killed while it reads the file ------------------------------------------------------------------------
+@fork
+def test_main_killed_at_any_step_reads_on_without_an_old_row(tmp_path, monkeypatch):
+    """Two readings of one page wait in the file, and ``seats`` is required, so the second line takes the row of the first. Read
+    again from the start, the first line would find no row of its own and add the old value as a second one."""
+    monkeypatch.setenv("NINSHUBUR_HOME", str(tmp_path))
+    order = seats_order("1h")
+    away = type("Away", (), {"read": lambda self, cfg: None})()
+    want = [{"name": "east", "seats": 1}, {"name": "north", "seats": 2}]
+    wrong = []
+    for step, home in each_step(tmp_path):
+        def work(watch, home=home):
+            pages = {"/list": seats_page(north=1, east=1)}
+            s = open_shop(home, pages, order, at=NOW - NOW % DAY)
+            s.offer("/list")
+            inbox, s.inbox = s.inbox, away
+            s.run(0)
+            pages["/list"] = seats_page(north=2, east=1)
+            s.run(2 * HOUR)            # the same day, so both readings stand in one file
+            watch(s.main)
+            inbox.read(s.cfg)
+        if not killed(work, step):
+            break
+        s = open_shop(home, {}, at=NOW + DAY)
+        s.inbox.read(s.cfg)
+        size = sum(p.stat().st_size for p in (home / "explorer" / "out").iterdir())
+        read = s.main.execute("SELECT SUM(offset), SUM(lines), SUM(stored) FROM explorer_inbox").fetchone()
+        if sorted(s.rows(), key=str) != want or tuple(read) != (size, 4, 4):
+            wrong.append((step, s.rows(), tuple(read)))
+        s.main.close()
+        s.e.fr.conn.close()
+    assert step > 20 and wrong == []
