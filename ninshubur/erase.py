@@ -899,6 +899,16 @@ def finish_log(conn: sqlite3.Connection, at: float) -> None:
     empty_log(conn, at)
 
 
+def files_left(conn: sqlite3.Connection) -> list[tuple[str, float]]:
+    """(person or company, when) of each ``forget`` that deleted its rows and did not finish with the files. The note holds
+    the hash of the name, never the name, so only the person who ran it can run it again."""
+    out = []
+    for r in rows(conn, "SELECT value FROM meta WHERE key LIKE 'forget_files:%' ORDER BY key"):
+        etype, _, at = str(r["value"]).partition(" ")
+        out.append((etype, float(at)))
+    return out
+
+
 def _delete_in(conn: sqlite3.Connection, table: str, col: str, values: list) -> int:
     n = 0
     for i in range(0, len(values), 500):
@@ -1020,6 +1030,9 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
         fg.renew(marks, now)
         resultfeed.drop_rows(conn, feed_ids | resultfeed.named_keys(conn, Forgotten(conn)))
         _note_log(conn, now)
+        note = "forget_files:" + (fg.marks(t.etype, [t.query]) or [""])[0]
+        if home is not None:     # written with the deletion, so a forget stopped before the files are done leaves it
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (note, f"{t.etype} {float(now)!r}"))
     if orders is not None:
         done.update(forget_orders.apply_files(conn, orders))
         done["order_files_unread"] = len(orders.unread)
@@ -1033,6 +1046,9 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
         done["gold_busy"] = gone["busy"]       # not checked: another gold command held the gold lock (``forget`` exits 1)
         done["gold_locked_out"] = gone["locked_out"]       # 1 then, also when no page was on disk yet
         done["gold_unreadable_folders"] = gone["unreadable_folders"]
+    if home is not None and not (orders is not None and orders.unread) and not (not_read or pairs_not_read or any(
+            done.get(k) for k in ("gold_locked_out", "gold_unreadable", "gold_unreadable_folders", "gold_pairs_unreadable"))):
+        conn.execute("DELETE FROM meta WHERE key=?", (note,))
     if not empty_log(conn, now):
         done["log_busy"] = 1       # not finished: a reader held the write-ahead log (``forget`` exits 1)
     if log is not None:
