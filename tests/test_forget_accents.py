@@ -40,3 +40,11 @@ def test_forget_rewrites_the_hand_off_file(env, home, typed, stored):  # noqa: F
     path.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
     erase.forget(env.conn, erase.find(env.conn, "person", typed, home=home), 1_800_000_000.0, home=home)
     assert json.loads(path.read_text(encoding="utf-8"))["fields"]["note"] == "hosted by [removed] this year"
+
+
+@pytest.mark.parametrize("form", ["NFC", "NFD"], ids=["typed-composed", "typed-separate"])
+def test_a_name_with_one_more_accent_mark_is_somebody_else(form):
+    """Stored as letters and marks, "Tran Ng\u1ed3" begins with the whole of "Tran Ng\u00f4"."""
+    typed, other = unicodedata.normalize(form, "Tran Ng\u00f4"), unicodedata.normalize("NFD", "Tran Ng\u1ed3")
+    text = f"a talk by {other}, on Friday"
+    assert Person(typed, [typed]).scrub(text) == text

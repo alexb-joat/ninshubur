@@ -50,6 +50,7 @@ class Person:
         longer = sorted({unicodedata.normalize(form, n.strip()) for n in self.names if " " in person_norm(n)
                          for form in ("NFC", "NFD")} | {n.strip() for n in self.names if " " in person_norm(n)}, key=len, reverse=True)
         self.rx = re.compile(r"(?<!\w)(?<!\w[-'’])(?:" + "|".join(map(re.escape, longer)) + r")(?![-'’]?\w)"
+                             r"(?![\u0300-\u036f])"     # one more accent mark after the last letter: another name
                              r"(?!,?\s+(?:jr|snr|sr|ii|iii|iv)\b)", re.I) if longer else None
 
     def is_them(self, value: str) -> bool:
