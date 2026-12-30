@@ -599,10 +599,11 @@ the hourly sweep 12 months after their last sighting, and at once by `ninshubur 
 **What a hostile page can and cannot do.** Scripts, frames and styles never run: the page is parsed
 into a bounded tree and those elements are discarded. Every extracted text is taint-scanned; a
 speaker "bio" carrying an injected instruction drops that row (a quarantine row records only
-hashes) and holds the page while clean rows stay. A wall of thousands of planted cards, a page
-that is not HTML, a redirect to another host, or a host that resolves to a private address flags
-that one event and never reaches the others. Everything extracted is marked **unverified**: a
-planted fake speaker can at worst produce a suggestion that says "verify before contact".
+hashes) and holds the page while clean rows stay. A wall of thousands of planted cards flags that
+one event and never reaches the others; a homepage that is not HTML or redirects to another host
+does the same, while a subpage like that is left alone for 30 days. A host that resolves to a
+private address gets no request. Everything extracted is marked **unverified**: a planted fake
+speaker can at worst produce a suggestion that says "verify before contact".
 
 ```bash
 ninshubur suggest --kind conference_prospecting          # per crawled event and profile
