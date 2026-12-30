@@ -400,9 +400,13 @@ class Running:
 
     def on_records(self, writer):
         """The cycle's ``on_records``: records of an order go to ``writer.order_record`` (checked there against the order, and
-        against the line cap), every other record to ``writer.write`` as before. Answers False when one of those others was
-        not written (a full disk, a file at its cap), or when not one record of an order's page was."""
-        def hand_off(recs: list[dict]) -> bool:
+        against the line cap), every other record to ``writer.write`` as before. Answers ``NotWritten`` when a record could not be
+        written or kept (a full disk, a file at its cap), else False when one of those others was refused, or every record of an
+        order's page."""
+        from ..handoff import NotWritten
+
+        def hand_off(recs: list[dict]) -> bool | NotWritten:
+            put_off = writer.put_off
             plain = [r for r in recs if "order" not in r]
             before = writer.written
             if plain:
@@ -415,6 +419,8 @@ class Running:
             of_orders = writer.written
             for (oid, page), rows in pages.items():
                 self._hand_off_page(writer, oid, page, rows)
+            if not writer.sync() or writer.put_off > put_off:
+                return NotWritten(writer.try_again_at())
             return all_written and (not pages or writer.written > of_orders)
         return hand_off
 

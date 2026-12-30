@@ -13,7 +13,8 @@ For each URL the frontier releases (at most one per site, within the site's day 
 5. links from an untainted page are offered to the frontier, ``links_per_page`` at most (``Frontier.choose_links``) and ``max_hops`` from a
    candidate (``yield_hops`` more on the site of a page that brought a new record): text from a page can only *propose* a URL, the frontier decides;
 6. records (events, jobs) from sites in trial or admitted go to ``on_records`` (the one-way handoff), each once: a page that
-   repeats one already handed off adds nothing. A URL queued for an
+   repeats one already handed off adds nothing. The read itself notes that the page owes its records (``Frontier.record``), and only
+   the finished hand-off takes that away, so after a kill or a full disk a later run reads the page again. A URL queued for an
    order the caller named (``run_cycle(orders=...)``) is asked of the parser with the order's ``how`` block instead, and its
    mapped records go in place of events and jobs (``OrderRead``); a page with none is ``no_structured_data``;
 7. a page that gave such records is read again after the order's ``much.look_again``, once the new pages of the run are taken,
@@ -39,8 +40,10 @@ answer, a timeout) leaves its URL queued and costs the site one of its three tri
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import json
+import sqlite3
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -52,7 +55,7 @@ from . import looks, store, traps, yields
 from .extract import MAX_RECORDS, sent_how
 from .frontier import SSRF_CODES
 from .gate import THROTTLED, ExplorerGate
-from .handoff import record_id
+from .handoff import NotWritten, record_id
 from .ladder import Ladder
 from .sandbox import Page, Sandbox, SandboxError, read_page
 
@@ -253,7 +256,7 @@ def _mark(fr, row: dict, status: str, reason: str) -> None:
 
 
 async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
-                    on_records: Callable[[list[dict]], bool | None] | None = None,
+                    on_records: Callable[[list[dict]], bool | NotWritten | None] | None = None,
                     online: Callable[[], bool] | None = None,
                     orders: Mapping[str, OrderRead | dict] | None = None,
                     only_listed_orders: bool = False,
@@ -263,8 +266,8 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
     before that is held against the site: a laptop's timer fires the moment it wakes, before Wi-Fi is back, and
     every probe of such a run would otherwise cost its site one of three tries.
 
-    ``on_records`` may answer False when it could not write them all: those records are handed off again when a later page
-    shows them.
+    ``on_records`` may answer ``NotWritten`` when it could not write them all for now: the page is read again. False says that they
+    were refused: those records are handed off again when a later page shows them.
 
     ``orders`` maps an order's id to what reading its pages takes (an ``OrderRead``, or just its ``how`` block). A queued URL
     that carries one of those ids is read with the order's ``how`` block, and what it hands off is the page's mapped records
@@ -579,17 +582,32 @@ def _type_name(e: BaseException) -> str:
     return "".join(c for c in type(e).__name__ if c.isalnum() or c == "_")[:60] or "Exception"
 
 
+_DISK = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EIO, errno.EROFS} if hasattr(errno, "EDQUOT") else {errno.ENOSPC, errno.EIO, errno.EROFS})
+_DB = frozenset({sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_BUSY,
+                 sqlite3.SQLITE_LOCKED})
+
+
+def _of_this_disk(e: Exception) -> bool:
+    """Whether ``e`` says that this machine could not write (a full or broken disk, a database another program holds)."""
+    if isinstance(e, sqlite3.Error):
+        return (getattr(e, "sqlite_errorcode", None) or 0) & 0xff in _DB
+    return isinstance(e, OSError) and e.errno in _DISK
+
+
 def _cycle_error(fr, rep: CycleReport, row: dict, at: _At, e: Exception) -> None:
     """A bug of ours, not the site's: the URL leaves the queue (``failed``, outcome ``cycle_error:<Type>``) so the
     next run doesn't take it first and break the same way, nothing counts against the site's reputation or trial,
-    and the log gets the type and the step only."""
+    and the log gets the type and the step only. When it is this machine's disk (``_of_this_disk``) the URL stays as it is, to be read
+    by a later run."""
     url, kind = row["url"], _type_name(e)
     reason = f"cycle_error:{kind}"
-    if row.get("again"):  # the page stays read, with one more miss: it waits for its next time, not the next run
+    if _of_this_disk(e):
+        pass
+    elif row.get("again"):  # the page stays read, with one more miss: it waits for its next time, not the next run
         fr.missed(url, reason)
     else:
         with fr.conn:
-            fr.conn.execute("""UPDATE explorer_frontier SET status='failed', outcome=? || CASE WHEN instr(outcome, 'taint_high lost=')
+            fr.conn.execute("""UPDATE explorer_frontier SET status='failed', owed=NULL, outcome=? || CASE WHEN instr(outcome, 'taint_high lost=')
                                THEN ' | ' || substr(outcome, instr(outcome, 'taint_high lost=')) ELSE '' END WHERE url=?""", (reason, url))
     fr.log.write({"event": "cycle_error", "url": url[:300], "site": row["site"], "step": at.step, "type": kind,
                   "at": round(fr.now(), 3)})
@@ -597,7 +615,7 @@ def _cycle_error(fr, rep: CycleReport, row: dict, at: _At, e: Exception) -> None
 
 
 async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict, rep: CycleReport, at: _At,
-                 on_records: Callable[[list[dict]], bool | None] | None, online: Callable[[], bool] | None,
+                 on_records: Callable[[list[dict]], bool | NotWritten | None] | None, online: Callable[[], bool] | None,
                  orders: Mapping[str, OrderRead | dict] | None = None, answer: _Answer | None = None) -> str | None:
     """One URL: probe, fetch, parse, record, ladder, follow, handoff. Returns why the cycle must halt, if it must. ``answer`` is
     what its site was asked for already."""
@@ -726,8 +744,10 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         dead = {i: why for i, r in zip(ids, page.records, strict=True) if (why := looks.lapsed(r, fr.now()))}
         past |= set(dead)  # kept as seen, so the site is not read further for them
     new = yields.remember(fr.conn, site, url, ids, fr.now(), past) > 0
+    owes = on_records is not None and not unusable and (
+        bool(mapped) if spec is not None else any(i not in dead and not yields.is_handed(fr.conn, i) for i in ids))
     stop = fr.record(url, status=out.status, body=out.body, outcome=outcome, useful=useful, fingerprint=fp, new=useful and new,
-                     retry_after=out.retry_after, again=again)
+                     retry_after=out.retry_after, again=again, owes=owes)
     if recipe is not None and not recipe.sent:
         fr.log.write({"event": "recipe_too_large", "url": url[:300], "site": site, "order": row.get("order_id"),
                       "recipe": recipe.id, "version": recipe.version})
@@ -771,7 +791,7 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
             at.step = "handoff"
             if spec is not None:
                 recs = [{"order": row["order_id"], "fields": f, "site": site, "page": url, "stage": step.after,
-                         "taint": list(page.taint_codes), **({"again": True} if again else {})} for f in mapped]
+                         "taint": list(page.taint_codes), **({"again": True} if again or row.get("owed") is not None else {})} for f in mapped]
             else:  # a repeat of a record main already has is left out; an order's record goes again, as its other fields may differ
                 todo = {i: r for i, r in zip(ids, page.records, strict=True) if i not in dead and not yields.is_handed(fr.conn, i)}
                 for why in dead.values():
@@ -781,13 +801,18 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
                 recs = [{**r, "site": site, "page": url, "stage": step.after, "taint": list(page.taint_codes)}
                         for r in todo.values()]
             wrote = on_records(recs) if on_records and recs else False
-            if spec is None:
+            if isinstance(wrote, NotWritten):  # a page that owed its records already has had its second try of the day
+                fr.owe(url, wrote.since if row.get("owed") is None else max(wrote.since, fr.now() // 86400 * 86400 + 86400))
+                owes = False
+            elif spec is None:
                 if recs and on_records and wrote is not False:  # not written: tried again on its next page
                     yields.mark_handed(fr.conn, todo)
             elif wrote is not False:
                 fr.gave(url, mark, out.final_url or url)
             line.records = len(recs)
             rep.records += recs
+    if owes:
+        fr.owes_nothing(url)
     rep.lines.append(line)
     return None
 

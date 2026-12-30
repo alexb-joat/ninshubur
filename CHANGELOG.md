@@ -96,6 +96,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- A page the explorer has read keeps its records owed until they are safely in the hand-off file. After a kill, a full disk, a half-written line or a full day's file, a later run reads the page again and each record arrives once. Before, the page counted as read and its records were lost until it changed. The retry stays inside the site's and the order's pages a day, and a page that fails a second time waits for the next day. Pages that an earlier version lost are not looked for.
 - The preview of `ninshubur forget person` and `forget company` lists every result feed entry that will no longer be handed out, and says so when a one-word name takes out entries that mention it though their rows are kept. It no longer calls the feed files it rewrites "not changed", names order rows that hold a full name only inside a web address, and no longer says "nothing stored matches" above a count of texts that mention the name.
 - `health` says `degraded` (`waits_unwritable`) when `explorer/pace.db`, its folder or `explorer/turns/` can't be written. Nothing was fetched then, and it said `ok`.
 - A busy or unanswered second read of a page no longer drops the count of entries a detector kept out of it, and `health` no longer fails on a waiting page that carries that count.

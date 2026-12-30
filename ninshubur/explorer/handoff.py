@@ -32,6 +32,7 @@ it takes nothing away.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -188,9 +189,16 @@ def order_record_id(order: order_files.Order, fields: dict, site: str, start: st
 
 
 # -- the explorer's side --------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class NotWritten:
+    """The answer of ``on_records`` when a page's records are not all in the file for a reason that passes (a full disk, a file at its
+    cap): the page is to be read again from ``since`` on. A record refused for what it says is not such a reason."""
+    since: float
+
+
 class Writer:
     """Appends records to today's file. Never raises into the explorer's cycle: a full disk or a capped file stops
-    writing and says so in the explorer log."""
+    writing and says so in the explorer log. What was appended is safe once ``sync`` says so."""
 
     def __init__(self, home: Path, log: JsonlLog, now: Callable[[], float] = time.time):
         self.dir = out_dir(home)
@@ -200,6 +208,8 @@ class Writer:
         self.refused = 0
         self.reasons: dict[str, int] = {}  # why records were refused: the reader's reason codes, line_too_long, file_full
         self.failed: str | None = None
+        self.put_off = 0        # records not written for a reason that passes: the disk, or the file's cap
+        self._unsynced: Path | None = None
 
     def _path(self) -> Path:
         return self.dir / (time.strftime("%Y-%m-%d", time.gmtime(self.now())) + ".jsonl")
@@ -236,6 +246,7 @@ class Writer:
     def _append(self, records: list[dict]) -> None:
         if self.failed or not records:
             self.refused += len(records) if self.failed else 0
+            self.put_off += len(records) if self.failed else 0
             return
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
@@ -244,8 +255,9 @@ class Writer:
             fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
             try:
                 size = os.fstat(fd).st_size
+                self._unsynced = path
                 if size and os.pread(fd, 1, size - 1) != b"\n":  # a line torn by a kill: end it, so the next stands alone
-                    os.write(fd, b"\n")
+                    _write_all(fd, b"\n")
                     size += 1
                 for r in records:
                     line = (json.dumps(r, ensure_ascii=False) + "\n").encode()
@@ -253,22 +265,60 @@ class Writer:
                         self.refused += 1
                         why = "line_too_long" if len(line) > MAX_LINE else "file_full"
                         self.reasons[why] = self.reasons.get(why, 0) + 1
+                        self.put_off += why == "file_full"
                         continue
-                    os.write(fd, line)
+                    _write_all(fd, line)
                     size += len(line)
                     self.written += 1
             finally:
                 os.close(fd)
             self._prune()
         except OSError as e:
-            self.failed = f"{type(e).__name__}: {e.strerror or e}"
             self.refused += len(records)
-            self.log.write({"event": "handoff_write_failed", "detail": self.failed[:200]})
+            self.put_off += len(records)
+            self._fail(e)
+
+    def _fail(self, e: OSError) -> None:
+        self.failed = f"{type(e).__name__}: {e.strerror or e}"
+        self.log.write({"event": "handoff_write_failed", "detail": self.failed[:200]})
+
+    def sync(self) -> bool:
+        """Have the disk keep what was appended since the last call. False when it can't: some errors show only here."""
+        path, self._unsynced = self._unsynced, None
+        if path is None:
+            return True
+        try:
+            fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError as e:
+            self._fail(e)
+            return False
+        with contextlib.suppress(OSError):  # a new file's name is in its folder, which not every system can sync
+            fd = os.open(self.dir, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        return True
+
+    def try_again_at(self) -> float:
+        """From when the records that were put off have a chance: the next run after a failed write, tomorrow's file after a full one."""
+        now = self.now()
+        return now if self.failed else now - now % 86400 + 86400
 
     def _prune(self) -> None:
         files = sorted(p for p in self.dir.iterdir() if FILE_NAME.match(p.name))
         for p in files[:-KEEP_DAYS]:
             p.unlink(missing_ok=True)
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    """A disk that is nearly full takes part of a write and calls it no error; the rest then says why it can't."""
+    while data:
+        data = data[os.write(fd, data):]
 
 
 # -- main Ninshubur's side ------------------------------------------------------------------------------------------

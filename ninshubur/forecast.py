@@ -193,7 +193,7 @@ class _Plan:
     """The explorer's planner over pages in memory: the frontier's own ``next_batch`` and ``record``, without the folder a
     ``Frontier`` makes. ``record`` counts every page as useful, so with ``no_yield_pages`` at 1 or more it stops no site."""
     next_batch, record, _site = Frontier.next_batch, Frontier.record, Frontier._site
-    queued_orders = Frontier.queued_orders
+    queued_orders, _count_read = Frontier.queued_orders, Frontier._count_read
     held_hosts = staticmethod(tuple)  # a forecast sends nothing, so no host is held
 
     def __init__(self, conn: sqlite3.Connection, limits: Limits, now: float):

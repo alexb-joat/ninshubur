@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from ..db import one, rows
+from ..db import one, rows, write_lock
 from ..logs import JsonlLog
 from ..policy import Policy, check_url, host_of
 from . import psl, traps, yields
@@ -62,7 +62,10 @@ SITE_COLUMNS = {"stage": "TEXT NOT NULL DEFAULT 'candidate'", "stage_at": "REAL"
 # what its records were read with (``cycle.OrderRead.mark``; null when an unchanged page has to come back in full).
 FRONTIER_COLUMNS = {"order_id": "TEXT", "gave_at": "REAL", "misses": "INTEGER NOT NULL DEFAULT 0",
                     "earlier_today": "INTEGER NOT NULL DEFAULT 0", "read_as": "TEXT",
-                    "ended": "TEXT"}  # the address its records came from, after redirects
+                    "ended": "TEXT",  # the address its records came from, after redirects
+                    # From when the page may be read again because its records are not safely in the hand-off file (``owe``): set with the
+                    # read itself, taken away once they are written, so a run killed in between leaves it. Null: nothing is owed.
+                    "owed": "REAL"}
 MAX_MISSES = 3   # second reads in a row without a record, after which the page is not read again
 # A second read the site was too busy for, or did not answer, is no miss: the page waits this many days at most, one day longer
 # after each such read in a row.
@@ -298,7 +301,8 @@ class Frontier:
         first; then sites never read; then sites that were read and brought nothing lately. A URL read for an order never
         waits behind the second group. Oldest first within each. URLs queued for an order in ``skip_orders`` are left out before the
         one-per-site choice, so a paused order's URL never holds up the others of its site. ``per_order`` gives one per site
-        and order instead, for ``cycle.order_batch`` to choose among."""
+        and order instead, for ``cycle.order_batch`` to choose among. A page read already whose records were not handed off (``owed``)
+        is taken like a queued one, before its site's other URLs; its row says ``again`` when it gave records before."""
         today = time.strftime("%Y-%m-%d", time.gmtime(self.now()))
         lim = self.limits
         skip = sorted(skip_orders)
@@ -312,16 +316,16 @@ class Frontier:
               SELECT p.site, COUNT(DISTINCT p.url) AS n FROM last_pages p JOIN explorer_records r ON r.page = p.url AND r.over=0
               WHERE p.nth <= ? GROUP BY p.site)
             SELECT * FROM (
-              SELECT f.*, s.stage, COALESCE(g.n, 0) AS good_pages,
+              SELECT f.*, s.stage, (f.status='fetched' AND f.gave_at IS NOT NULL) AS again, COALESCE(g.n, 0) AS good_pages,
                      CASE WHEN g.n > 0 THEN 0 WHEN s.pages_total = 0 OR f.order_id IS NOT NULL THEN 1 ELSE 2 END AS turn,
                      ROW_NUMBER() OVER (PARTITION BY f.site{', f.order_id' if per_order else ''}  -- a page that was busy goes behind its site's other links
-                                        ORDER BY COALESCE(f.outcome LIKE 'busy %', 0), f.added_at, f.url) AS k
+                                        ORDER BY COALESCE(f.outcome LIKE 'busy %', 0), f.status='queued', f.added_at, f.url) AS k
               FROM explorer_frontier f JOIN explorer_sites s ON s.site = f.site
                 LEFT JOIN good g ON g.site = f.site
-              WHERE f.status='queued' AND s.status='open' AND {NOT_WAITING} {left_out}
+              WHERE (f.status='queued' OR f.status='fetched' AND f.owed<=?) AND s.status='open' AND {NOT_WAITING} {left_out}
                 AND (s.day IS NOT ? OR s.pages_day < CASE s.stage WHEN 'admitted' THEN ? WHEN 'trial' THEN ? ELSE 1 END))
             WHERE k = 1 ORDER BY turn, good_pages DESC, added_at, url LIMIT ?""",  # noqa: S608 — the fragment is a constant and '?' marks; values go as parameters
-                    (RECENT_WINDOW, self.now(), *skip, today, lim.pages_per_site_day, lim.trial_pages_per_day, max(n, 0) + len(held)))
+                    (RECENT_WINDOW, self.now(), self.now(), *skip, today, lim.pages_per_site_day, lim.trial_pages_per_day, max(n, 0) + len(held)))
         return [r for r in batch if host_of(r["url"]) not in held][:max(n, 0)]
 
     def due_again(self, waits: Mapping[str, float], n: int, *, skip_sites: Collection[str] = ()) -> list[dict]:
@@ -356,21 +360,22 @@ class Frontier:
         with self.conn:
             self._count_read(url, self.now())
             was = (one(self.conn, "SELECT outcome FROM explorer_frontier WHERE url=?", (url,)) or {}).get("outcome") or ""
-            self.conn.execute("UPDATE explorer_frontier SET misses=misses+1, outcome=? WHERE url=?", (_carry(was, outcome[:120]), url))
+            self.conn.execute("UPDATE explorer_frontier SET misses=misses+1, owed=NULL, outcome=? WHERE url=?", (_carry(was, outcome[:120]), url))
 
     def unanswered(self, url: str, what: str, *, retry_after: float = 0.0) -> None:
         """A second read of ``url`` that the site was busy for or did not answer. It says nothing about the page, so it is no miss
         and never ends the reading again: the page is asked on a later day (UTC), not before ``retry_after``, and less often the
-        longer it goes on (``MAX_WAIT_DAYS``)."""
+        longer it goes on (``MAX_WAIT_DAYS``). Records it owes are waited for as many tries, no longer."""
         now = self.now()
-        with self.conn:
+        with write_lock(self.conn):
             was = (one(self.conn, "SELECT outcome FROM explorer_frontier WHERE url=?", (url,)) or {}).get("outcome") or ""
             seen = _TRY.match(was)
             tries = int(seen[1]) + 1 if seen else 1
             later = now - now % 86400 + 86400 * min(tries, MAX_WAIT_DAYS)
             self._count_read(url, now)
-            self.conn.execute("UPDATE explorer_frontier SET outcome=? WHERE url=?",
-                              (_carry(was, f"busy {what} try {tries} after {int(max(later, now + min(retry_after, 3e8)))}"), url))
+            self.conn.execute("UPDATE explorer_frontier SET outcome=?, owed=CASE WHEN ? THEN owed END WHERE url=?",
+                              (_carry(was, f"busy {what} try {tries} after {int(max(later, now + min(retry_after, 3e8)))}"),
+                               tries < MAX_WAIT_DAYS, url))
 
     def unchanged(self, url: str, mark: str) -> None:
         """A second read answered 304: a page of the site's day and the order's, a good read, and nothing else changes."""
@@ -384,11 +389,22 @@ class Frontier:
                                  WHERE site=(SELECT site FROM explorer_frontier WHERE url=?)""", (today, today, url))
 
     def gave(self, url: str, mark: str | None, ended: str) -> None:
-        """``url``'s records, read at ``ended``, were handed to its order: it is due again later, and ``mark`` says what they
-        were read with."""
+        """``url``'s records, read at ``ended``, were handed to its order: it is due again later, ``mark`` says what they
+        were read with, and it owes nothing."""
         with self.conn:
-            self.conn.execute("UPDATE explorer_frontier SET gave_at=?, misses=0, read_as=?, ended=? WHERE url=?",
+            self.conn.execute("UPDATE explorer_frontier SET gave_at=?, misses=0, read_as=?, ended=?, owed=NULL WHERE url=?",
                               (self.now(), mark, ended, url))
+
+    def owe(self, url: str, since: float) -> None:
+        """``url``'s records are not safely in the hand-off file: ``next_batch`` gives the page again from ``since`` on, inside the
+        limits of its site and its order, and it is read in full."""
+        with self.conn:
+            self.conn.execute("UPDATE explorer_frontier SET owed=?, read_as=NULL WHERE url=?", (since, url))
+
+    def owes_nothing(self, url: str) -> None:
+        """``url``'s records are written, or there are none to write."""
+        with self.conn:
+            self.conn.execute("UPDATE explorer_frontier SET owed=NULL WHERE url=?", (url,))
 
     def forget_read_as(self, url: str) -> None:
         """Before a page is asked for again: whatever happens before its records are handed off, it comes back in full next time."""
@@ -396,9 +412,9 @@ class Frontier:
             self.conn.execute("UPDATE explorer_frontier SET read_as=NULL WHERE url=?", (url,))
 
     def queued_orders(self) -> set[str]:
-        """The ids of the orders that have URLs queued."""
+        """The ids of the orders that have URLs queued, or pages to read again for records they owe."""
         return {r[0] for r in self.conn.execute(
-            "SELECT DISTINCT order_id FROM explorer_frontier WHERE order_id IS NOT NULL AND status='queued'")}
+            "SELECT DISTINCT order_id FROM explorer_frontier WHERE order_id IS NOT NULL AND (status='queued' OR owed IS NOT NULL)")}
 
     def depth(self, url: str) -> int:
         """How many hops from a candidate ``url`` was found at (0 for a URL the frontier doesn't hold)."""
@@ -411,7 +427,7 @@ class Frontier:
 
     def record(self, url: str, *, status: int | None, body: bytes = b"", outcome: str = "",
                useful: bool | None = None, fingerprint: int | None = None, new: bool | None = None,
-               retry_after: float = 0.0, again: bool = False) -> str | None:
+               retry_after: float = 0.0, again: bool = False, owes: bool = False) -> str | None:
         """Note what a fetch of ``url`` brought back. Returns the reason the site was stopped, if it was.
         ``fingerprint`` is the body's simhash when the caller has it already (the cycle hashes a page once).
 
@@ -426,7 +442,10 @@ class Frontier:
 
         ``again``: a second read of a page that gave records. It counts as a miss until ``gave`` says otherwise, and the row stays
         ``fetched``. It is no new page of the site, so one with nothing new counts neither toward ``no_yield_pages`` nor in the
-        near-duplicate window (a page is always much like itself)."""
+        near-duplicate window (a page is always much like itself).
+
+        ``owes``: the page has records that are still to be handed off. Said in the same write as the read, so whatever happens before
+        ``gave`` or ``owes_nothing``, the page is read again."""
         f = one(self.conn, "SELECT site, outcome FROM explorer_frontier WHERE url=?", (url,))
         if not f:
             raise KeyError(f"{url} is not in the frontier; offer() it first")
@@ -457,14 +476,17 @@ class Frontier:
         kept = _LOST.search(f["outcome"] or "")
         if kept and not (status == 200 and said in _READ) and not said.startswith("taint_high "):
             said = f"{said} | {kept[0]}"  # the page was not read again, so its records are still missing
-        with self.conn:
+        with write_lock(self.conn):
             if again and status is not None and (status == 429 or 500 <= status < 600):
                 self.unanswered(url, f"http_{status}", retry_after=retry_after)
             elif again:
                 self._count_read(url, now)
-                self.conn.execute("UPDATE explorer_frontier SET misses=misses+1, outcome=? WHERE url=?", (said, url))
+                self.conn.execute("UPDATE explorer_frontier SET misses=misses+1, outcome=?, owed=? WHERE url=?",
+                                  (said, now if owes else None, url))
             else:
-                self.conn.execute("UPDATE explorer_frontier SET status=?, fetched_at=?, outcome=? WHERE url=?", (state, now, said, url))
+                self._count_read(url, now)
+                self.conn.execute("""UPDATE explorer_frontier SET status=?, outcome=?, owed=CASE WHEN ? THEN owed ELSE ? END
+                                     WHERE url=?""", (state, said, state == "queued", now if owes else None, url))
             self.conn.execute("""UPDATE explorer_sites SET pages_total=pages_total+1,
                                    pages_day=CASE WHEN day IS ? THEN pages_day+1 ELSE 1 END, day=?,
                                    useful_total=useful_total+?, since_useful=?, recent=?, parked=COALESCE(?, parked),
