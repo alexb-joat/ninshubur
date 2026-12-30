@@ -38,7 +38,7 @@ too, `stop` says that it was not touched: a service installed without the variab
 
 A `.env` that can't be read may name another data folder than the one your shell does. Then, if your shell sets no
 `NINSHUBUR_HOME`, `ninshubur stop` still stops the default folder, says that the file could not be read and ends with exit
-code 3; `health`, `uptime`, `score --no-store`, `score --losses` and the `list` and `show` commands warn and read the default folder; `resume` and
+code 3; `health`, `uptime`, `score --no-store`, `score --losses` and the `order` and `recipe` commands that only read (`list`, `show` and the like) warn and read the default folder; `resume` and
 whatever else would change or start something is refused.
 
 Python 3.11 or newer is required. On Windows the time zone package is installed automatically.
@@ -97,16 +97,16 @@ hours). `run --force` fetches anyway, and `run --source NAME` runs one source on
     value 34 USD  cost 15 USD  roi 1.3  confidence 0.26  profile agency-saas-eu
     due 2026-11-01 (best: 2026-10-04 to 2026-10-23)  expires 2026-11-01
     - hiring for growth, partnerships: roles that imply an outbound need
-    - value = 250 base x 1.00 weight x 0.50 relevance x 0.26 confidence x ...
+    - posted 2026-10-02 in Lisbon
 ```
 
 - **kind** in brackets. Today: `conference_prospecting`, `cfp_submit`, `hiring_signal_outreach`,
   `service_request_lead`, `tool_outage`.
 - **T0 to T3** is the trust tier of the evidence. T0 is first party or licensed, T1 curated
-  open data, T2 an aggregator, T3 user-generated content. `unverified` means T2 or T3 from a
-  single source: treat it as a lead to check, not a fact.
-- **value / cost / roi**: expected value in USD, your time (and travel) in USD, and the ratio
-  the queue is sorted by. The formula line shows every factor, so you can see which setting to
+  open data, T2 an aggregator, T3 user-generated content. `unverified` means some of the
+  evidence is T2 or T3: treat it as a lead to check, not a fact.
+- **value / cost / roi**: expected value in USD, your time in USD, and the ratio
+  the queue is sorted by. The formula line in `ninshubur show` has every factor, so you can see which setting to
   change when a number looks wrong.
 - **due / best window**: when it stops being worth doing, and the window in which doing it
   pays most. These days are the ones in the calendar, the same in every time zone: a day the source gives
@@ -173,6 +173,7 @@ The daemon writes one Markdown digest per profile automatically when the ISO wee
 
 You can write notes in a file there. The next export of the same week, also the daemon's, keeps a file that was changed under the name
 `<name>-kept-1` and says so. That holds for every export, `run-report` and `provider-facts` too. A file you name with `-o` is replaced.
+A label sheet is the exception: it is not replaced without `--force`, and `--force` keeps no copy of it.
 `~/.ninshubur/exports.json` holds a fingerprint of each file as it was written; without it the next export keeps one copy too many.
 When that list can't be saved, an export over a file that may hold notes stops with one line and leaves the file; `-o` still works.
 
@@ -505,8 +506,8 @@ Each `run` also refreshes the `signals` table (one row per clean hiring posting,
 postings published in the same second share a row)
 and `company_aliases` (the decisions above) for anyone reading the database directly.
 
-Hiring suggestions follow the same keys: one per company and profile, covering every posting of
-the last 30 days (`<Name> is hiring: <n> roles (<most relevant title>)`, the five newest postings as
+Hiring suggestions follow the same keys: one per company and profile, covering every open posting of
+the last 30 days that matches the profile (`<Name> is hiring: <n> roles (<most relevant title>)`, the five newest postings as
 evidence, the total in the reasons). A posting without a date counts from the day Ninshubur first saw it, and the
 suggestion then says "first seen", not "posted". A new posting updates that suggestion instead of adding one.
 A dismissal (or accept, or done) sticks until the company posts a role Ninshubur had not seen
@@ -590,8 +591,8 @@ platform) are never fetched; they appear in `sources candidates` for a human.
 
 **What is kept.** Per person: name, title, company, role, and a public LinkedIn profile URL if
 the page shows one (stored as text, never visited: LinkedIn is a denied host). Per organisation:
-name, website domain (never visited), role (sponsor, exhibitor, partner, organizer). Emails, phone
-numbers, photos, bios and addresses on a page are counted and discarded. Person rows are deleted by
+name, website domain (never visited), role (sponsor, exhibitor, partner, organizer). Emails and phone
+numbers on a page are counted and discarded; photos, bios and addresses are not kept. Person rows are deleted by
 the hourly sweep 12 months after their last sighting, and at once by `ninshubur forget person "<name>"`
 (preview first; see PRIVACY.md).
 
@@ -606,7 +607,7 @@ planted fake speaker can at worst produce a suggestion that says "verify before 
 ```bash
 ninshubur suggest --kind conference_prospecting          # per crawled event and profile
 ninshubur show 12                                         # ... with the prospect table
-ninshubur export prospects --format csv --event 2026-saastock   # or --profile <client>, --since 30d
+ninshubur export prospects --format csv --event 2   # the event's item id; or --profile <client>, --since 30d
 ninshubur lookup "SaaStock" --dry-run                     # crawl one event now, store nothing, print what was found
 ninshubur lookup "#12"                                    # crawl the event behind suggestion 12 now (outside the daily cap)
 ninshubur sources review event-sites                      # sites that failed or are flagged; --clear-event <uid> resets one
@@ -785,7 +786,7 @@ ninshubur evaluate --sheet feeds/label-sheet-acme-seed7.csv
   chance (seeded bootstrap interval, `--reps`, `--seed`); precision and recall of the first label; an
   exact McNemar test of whether the model says the first label more or less often than you; and the
   baseline of always giving your commonest label. A local model gets a verdict against the best remote
-  one: non-inferior when the paired bootstrap interval of the difference in agreement stays above
+  one with the same prompt (or the best of all, when none used it): non-inferior when the paired bootstrap interval of the difference in agreement stays above
   -0.10 and at most 5 rows lack an answer.
 - **Ranking.** `qualify --rank` asks the same question with the same answers and also asks for `fit`, a
   whole number from 0 (surely not) to 100 (surely the first label), under its own prompt hash; a reply
@@ -819,7 +820,7 @@ ninshubur explore candidates                 # counts by kind and status, then t
 | Adapter | Where candidates come from | Requests |
 |---|---|---|
 | `logged` | hosts the main crawler logged as candidates | none |
-| `hn`, `github`, `mastodon` | profile `topics`, then `keywords`, as search terms; one declared URL field per answer (story URL, repository homepage, post link card, only from an account that has `discoverable` on and `noindex` off) | up to `--max-queries` (4) per API, least recently asked first (a failed request counts as asked) |
+| `hn`, `github`, `mastodon` | profile `topics`, then `keywords`, and running orders' search words, as search terms; one declared URL field per answer (story URL, repository homepage, post link card, only from an account that has `discoverable` on and `noindex` off) | up to `--max-queries` (4) per API, least recently asked first (a failed request counts as asked) |
 | `boards` | Greenhouse, Ashby and Lever tokens in links the main database holds (the extractor `sources boards` uses), minus the ones already configured | one per token, up to `--max-probes` (10), never tried first, then tried longest ago |
 
 A board with open jobs is marked `trial` and the run prints the YAML lines to add to `config.yaml` by hand.
@@ -836,18 +837,18 @@ crawler (section 6f).
 ```
 ninshubur explore offer --dry-run https://example.org/events/   # the verdict, nothing written
 ninshubur explore queue --dry-run          # how the reach candidates would fare
-ninshubur explore frontier                 # queued/fetched/refused, stopped sites and why, the caps in force
+ninshubur explore frontier                 # queued/fetched/failed/dropped, stopped sites and why, the caps in force
 ninshubur explore yield --days 7           # per day: pages read, new records, events already over (not in new), new per 100 pages, pages on barren sites
 ninshubur explore step --dry-run           # the next requests, one per site; drop --dry-run to send them
-touch ~/.ninshubur/explorer/STOP           # kill switch: no request leaves while this file exists
+touch ~/.ninshubur/explorer/STOP           # kill switch: `explore run` and `step` send nothing while this file exists
 ```
 
 What it refuses, and logs to `explorer/logs/explorer.jsonl`:
 - **Anything aimed at this machine or its network**, logged as `ssrf_attempt`: IP literals, decimal or octal IP
   spellings, ports other than 443, userinfo, single-label names, and names that resolve to a private, loopback,
   link-local, metadata, NAT64 or tunnel address.
-- **Traps**, counted per registrable domain (from a vendored, dated Public Suffix List): more than 4 subdomains of
-  one site, more than 8 URLs of one shape (calendars, pagination), dates walked out of range, repeated path
+- **Traps**, counted per registrable domain (from a vendored, dated Public Suffix List): more than 4 host names of
+  one site (the bare domain counts as one), more than 8 URLs of one shape (calendars, pagination), dates walked out of range, repeated path
   segments, deep or long URLs, too many query parameters.
 - **Sites that waste requests** are stopped: more than 6 of the last 10 pages that yielded nothing being near-copies
   of each other (generated mazes; a page that yields is not counted), a random path that answers 200 (soft-404), a
@@ -863,7 +864,7 @@ live in the shipped `policy.yaml` under `explorer:`; your `~/.ninshubur/policy.y
 ## 6f. The explorer: running it
 
 ```
-ninshubur explore check                    # proves the parser sandbox is fenced (no home, no network, no secrets)
+ninshubur explore check                    # proves the parser sandbox is fenced (no home, no internet, no secrets)
 ninshubur explore run --dry-run            # the next pages and probes; nothing is sent
 ninshubur explore run                      # one cycle: probe, fetch, parse in the sandbox, follow links, ladder
 ninshubur explore sites --stage trial      # sites on a rung, with their counts
@@ -877,7 +878,7 @@ deploy/linux/install-explorer.sh --check   # `explore check` under the timer's o
 
 **The parser runs in bubblewrap** (`bwrap`, install it from your distribution: `apt install bubblewrap`). Inside:
 no network, no home folder, an empty environment, read-only system files, 1 GB of memory, 10 s of CPU and 20 s of
-wall clock per page. Without `bwrap` the explorer fetches nothing: an unparsed page is never used. Its output is
+wall clock per page. Without `bwrap`, `explore run` fetches nothing: an unparsed page is never used. Its output is
 checked again outside (exact keys, types, sizes) and scanned for injection; a page with any taint offers no links
 (a page with a `curl ... | sh` install line counts, so the explorer finds fewer sites through such pages), and one
 with high taint hands nothing on. The page's text is never kept, so the detectors it tripped are what is recorded:
@@ -900,7 +901,7 @@ bound read-only so the parser can run, which makes `~` exist inside with nothing
 interpreter. The check then prints an `interpreter: ~/…` line and the `~` row reads `interpreter only`: nothing else
 of your home is visible, and that counts as fenced. One more entry anywhere on the way down reads `readable` again.
 
-**The trial ladder.** A site moves candidate → probed (the random-path probe answered 404) → trial (one page a day
+**The trial ladder.** A site moves candidate → probed (a random path was not answered like a real page) → trial (one page a day
 until its first clean page, then 5) → admitted (20 a day) after 20 clean pages, or after 7 days with at least 3.
 Admitted is still the lowest trust: only you promote a site to a real source. An admitted site goes back to trial when
 its address moves network (another IPv4 /16 or IPv6 /32), its front page drifts more than 24 of 64 simhash bits from
@@ -972,8 +973,9 @@ item's publication time, which `ninshubur score` counts under "publication to st
 `published` key, as every line had before. Neither side opens the other's database. `explorer: {read_inbox: false}` in
 `config.yaml` stops reading.
 
-**Two switches stop it.** `explore stop` writes `explorer/STOP`: the gate checks it before every request, so a
-running cycle halts at its next one, and the systemd unit won't start while it exists. The second layer is
+**Two switches stop it.** `explore stop` writes `explorer/STOP`: the gate of `explore run` and `step` checks it before every request, so a
+running cycle halts at its next one, and the systemd unit won't start while it exists. `explore reach` does not look at
+this file; `ninshubur stop` halts it too. The second layer is
 `systemctl --user stop ninshubur-explorer.timer ninshubur-explorer.service`.
 
 **The tripwire.** A request that would reach a private or reserved address (a site resolving to one, a redirect
@@ -1054,14 +1056,14 @@ pages, each a regular file no larger than the explorer's `max_body_bytes` (1,000
 address is the one the page was saved from, and nothing is fetched.
 
 `recipe list` and `recipe show ID` read. `recipe retire ID --yes` removes one, and `recipe undo --yes` puts back what the
-latest import or retire replaced (`recipe undo N --yes` for change N). Each write keeps a backup in `backups/recipes/` and
+latest import or retire replaced (`recipe undo N --yes` for change N). Each write that replaces a recipe keeps a backup in `backups/recipes/`, and each write leaves
 one line in `logs/recipes.jsonl`. Without `--yes`, each says what it would write. Every verb takes `--json`.
 
 **In the cycle.** With `how.recipes: on` and person fields off, a queued URL of the order is read with the recipe of its site
 and URL shape, if one is stored. A page the recipe matched nothing on ends as `recipe_no_match` and gives no record. Each page
 read with a recipe leaves one `recipe_read` line of counts in the explorer's log. If a later edit of the order makes the two too
 large for the request line, the page is read without the recipe and `recipe_too_large` is logged. With the switch off, a page
-is read exactly as without recipes. The switch changes only with `ninshubur order edit ID how.recipes=on` (or `=off`): the
+is read exactly as without recipes. The switch changes with `ninshubur order edit ID how.recipes=on` (or `=off`), or in the order's file: the
 Orders tab does not show it, so it refuses to save or apply a form that would change it, either way, and keeps the file's value
 when you edit other keys there.
 
@@ -1305,7 +1307,8 @@ as it is two places; under `From` the page says that it is one.
   not settled by the page. With a time or a weekday around it the day is read too, in the twelve languages:
   `Fri 15 January 2027, 7 pm`, `15 de enero de 2027`. The field stays empty when any other
   word stands after the day (`postponed`, `results announced`), also a place (`15. Januar 2027, Kassel`), as a cancelled day is
-  written the same way (`Entfällt`), when there is a second date, or when the weekday is another day's.
+  written the same way (`Entfällt`), when there is a second date, or when the weekday is another day's and a time follows the day. Without a time a wrong weekday
+  is not noticed: `Mon 15 January 2027`, a Friday, is read as 15 January.
 - `Fri 12 March` under a page heading `Concerts 2027` is read as 12 March 2027, when the page has one main heading (`h1`) with one year in
   it. The text must have a weekday, and it must be the day's in that year. Without a weekday the date stays empty, as scholarships for
   2027 often open in 2026; `Season 2027` and `2026/27` give no year.
@@ -1398,7 +1401,7 @@ columns with errors, in the rows that fit
 ```
 
 Twenty rows give a wide interval; `--rows 50` narrows it. A page may have changed since its row was read (`found_at` in the order's
-table says when), so a "wrong" value can be an old one. When rows of the sheet are no longer in the table as they were drawn, `order score`
+table says when the row was first stored, not when the page was last read), so a "wrong" value can be an old one. When rows of the sheet are no longer in the table as they were drawn, `order score`
 says how many. The shares are about the rows the sheet was drawn from, not about rows the order found later. Copies of one sheet that
 several people filled can be joined in one file, with or without the second header, when their columns are the same: a line without an answer gives way to an answered one, the same answer twice counts once,
 and two answers that differ are refused with both named. Two different draws are scored each in its own file. A sheet that is there
@@ -1409,7 +1412,8 @@ already is never written over. Neither command fetches anything or changes the o
 **Dates.** A `date` field holds the day the page wrote. A `datetime` field shows the page's own time with its zone, in the table, the CSV,
 the JSON and the sheet: `2027-06-10 00:30 +02:00`, or `2027-06-10 19:30 UTC`. The zone is known when the page
 gives an offset (`+02:00`) or one of the short names `UTC`, `GMT`, `AST`, `ADT`, `EST`, `EDT`, `CST`, `CDT`, `MST`, `MDT`, `PST` and `PDT`. With no
-zone, or another name such as `CET` or `BST`, the page's time is shown without a zone, and the crawler counts it as UTC. A time of
+zone, or another name such as `CET` or `BST`, the page's time is shown without a zone, and the crawler counts it as UTC.
+A date in the ISO form with a zone's name after it (`2027-06-10T19:30 BST`, also `UTC`) is not read, and the field stays empty. A time of
 exactly midnight shows as the day alone. A row read by version 0.3.2 or earlier shows the time in UTC until its page is read again,
 also when the page named no zone.
 
@@ -1512,7 +1516,7 @@ with robots.txt asked and every other limit as for any page. When the site says 
 the read moves. A record that reads differently is changed in its row, with the change on record. A record the page no longer
 shows stays in the table, and a read that fails or gives no record changes nothing. A read that gives no record, or is sent
 on from the address its records came from (to a listing or the front page, say), counts against the page: after three in a row it is not read again. A site that is busy (429, 5xx) or
-does not answer counts against nothing: the page is asked on a later day (UTC), not before the `Retry-After`, one day later each
+does not answer does not count against the page, though three tries in a row without an answer stop the site for a while: the page is asked on a later day (UTC), not before the `Retry-After`, one day later each
 time in a row, up to a week. A price or another value that changes keeps its row, told apart by the record's name, links, days and required
 texts (their case, spacing, closing signs and a link's session id do not count). Where that does not single out one row (two things of one name on a page, or another page's copy was stored last), a
 changed required value adds a row and the old one stays.
@@ -1554,8 +1558,8 @@ which word, and both pages with the table have a button that shows those rows (a
 rows are back at once, without a new crawl. The CSV and the sheet hold only the rows that stayed.
 
 The Orders list, the order's page and `order list` say it too, for example "20 stored rows: 12 in the table, 8 left out by the order's words".
-That is every row stored for the order, less those a detector flagged. The number of records beside it is another count: the records of the
-last 14 days (6k), and on the order's page those since it was last started. So an older order can show "0 records" beside 20 stored rows, and
+That is every row stored for the order, less those a detector flagged. The number of records beside it is another count: the records in
+the explorer's last 14 hand-off files (6k), and on the order's page those since it was last started. So an older order can show "0 records" beside 20 stored rows, and
 nothing is lost.
 
 "How many rows have a value" (6i) counts the left-out rows too, so a "read from" path is not called wrong because the rows it filled are not wanted. A sheet you drew before you set
@@ -1636,13 +1640,13 @@ could not read https://shelf.example/fees on 2026-10-15: http_503 (nothing is kn
 - **not found any more**: the page was read again and the record came without the value, or the page gave other records of the order
   but not this one.
 - **could not read**: the page was refused or failed, or it answered without one record of the order. A bot check, an error page and a
-  redesign look the same there, so none of them is told as a removal. A read that got no answer at all (offline, a time-out) is not listed.
+  redesign look the same there, so none of them is told as a removal. A read while this machine is offline is not listed; a second read that timed out is.
 - **not compared**: records with the same required fields gave more than one value, or two pages say different things. That is
   no change in time, so it is not told as one.
 - The dates are the UTC days of Ninshubur's reads, not dates the page states. `--since 7` shows the changes seen in the last 7 days,
   `--json` gives the same as one document. Nothing is sent: run it when you want to know.
-- **The explorer reads no page a second time yet** (`much.look_again` is not used), so a value changes only when the same record turns
-  up again, on another page.
+- A page that gave records is read again after the order's `much.look_again` (6k), so a changed value shows after that read, or when
+  the same record turns up on another page.
 - A record is told apart by its required fields. Require the name, not the value you watch: a new value of a required field makes a
   new row, and the old one stays.
 - Rows that the order's `leave_out` words take out of the table are only counted here too.
@@ -1835,8 +1839,9 @@ address. A board that shows a forgotten person's name in the company's place los
   stored Hacker News comment recognised as a person offering their own work, in which the name is found, is
   listed in the preview and deleted.
 - **Files that keep a trace.** The explorer's hand-off files (`explorer/out/`, the newest 14) can show the name;
-  the preview counts them. The logs under `logs/` and `explorer/logs/` and the database's fetch history keep the
-  addresses that were fetched, and an address can hold a company's name. `forget` changes none of them and says so
+  the preview counts them. `forget person` with a name of two or more words takes the name out of these files, of the
+  order rows and of the sheets under `feeds/`; `forget company` leaves them. The logs under `logs/` and `explorer/logs/` and the database's fetch history keep the
+  addresses that were fetched, and an address can hold a company's name. `forget` changes neither the logs nor that history and says so
   each time. It does not look at copies you made of the data folder.
 - **While a crawl runs.** A crawl that checks the list just before `forget` finishes can still store one record
   just after. If one was running, run the same `forget` again.
@@ -1867,7 +1872,7 @@ ninshubur serve                  # http://127.0.0.1:8790/ ; --port N, or `serve:
 ninshubur status --json          # the same numbers the page draws, as one JSON document
 ```
 
-The top of the page is two lines drawn as a map: sources (S1 admitted, S2 fetch, S3 declared fields, S4 taint check, S5 rules, S6 out) and the explorer (E1 candidates to E4 admitted) with the breaker where it is. The **Lens** tabs (state, bytes, taint, settings) change the number printed under each stop. Each stop's code (S1, S2 and so on) leads to the section below with the same code. A number the page cannot read (no database yet, a config with a mistake) is shown as "cannot be read" with the reason, never as a guess. When the tripwire has opened the breaker, the explorer section lists the attempts that tripped it, as `explore status` does; their URLs are plain text, never links.
+The top of the page is two lines drawn as a map: sources (S1 admitted, S2 fetch, S3 declared fields, S4 taint check, S5 rules, S6 out) and the explorer (E1 candidates to E4 admitted) with the breaker where it is. The **Lens** tabs (state, bytes, taint, settings) change the number printed under each stop. Each stop's code (S1, S2 and so on) leads to its section below: S1 to S5 to the one with the same code, E1 to E4 to the explorer's; S6 has none. A number the page cannot read (no database yet, a config with a mistake) is shown as "cannot be read" with the reason, never as a guess. When the tripwire has opened the breaker, the explorer section lists the attempts that tripped it, as `explore status` does; their URLs are plain text, never links.
 
 **What you can change from it.** Every change shows a preview that writes nothing, and takes effect only when you confirm; Esc closes a preview. Each one runs the code the command line runs, so the logs and backups are the same:
 
@@ -1881,7 +1886,7 @@ The top of the page is two lines drawn as a map: sources (S1 admitted, S2 fetch,
 
 Settings that change what is fetched, stored, sent or admitted are listed as locked, with the reason; they stay in `config.yaml` (docs/settings.md).
 
-**Stop all fetching.** `ninshubur stop "away for a week"` (or the button) writes a `STOP` file in the data folder, beside `config.yaml`, with who, when and why. While it exists, nothing makes a request: `ninshubur run`, `lookup`, `sources test` and `sources add` refuse and say why, the daemon keeps running and keeps its heartbeat but fetches nothing and probes no network, and the explorer refuses at its gate. A fetch already running halts at its next request. `ninshubur resume` removes the file (`resume --dry-run` shows who stopped it and why first). Both changes are one line in `logs/policy.jsonl` (`fetching_stopped`, `fetching_resumed`). It is a plain file, so it works on any system with or without a service manager; `systemctl --user stop ninshubur.service` is a coarser switch that also stops the daemon's other work. The explorer's own switch (`explore stop`, section 6f) is separate and stays as it was: the explorer needs both released to run.
+**Stop all fetching.** `ninshubur stop "away for a week"` (or the button) writes a `STOP` file in the data folder, beside `config.yaml`, with who, when and why. While it exists, no site is asked for anything (calls to a model are not stopped): `ninshubur run`, `lookup`, `sources test` and `sources add` refuse and say why, the daemon keeps running and keeps its heartbeat but fetches nothing and probes no network, and the explorer refuses at its gate. A fetch already running halts at its next request. `ninshubur resume` removes the file (`resume --dry-run` shows who stopped it and why first). Both changes are one line in `logs/policy.jsonl` (`fetching_stopped`, `fetching_resumed`). It is a plain file, so it works on any system with or without a service manager; `systemctl --user stop ninshubur.service` is a coarser switch that also stops the daemon's other work. The explorer's own switch (`explore stop`, section 6f) is separate and stays as it was: the explorer needs both released to run.
 
 **What keeps the page safe.** It listens on 127.0.0.1 only. It answers only when the request's `Host` is `127.0.0.1:PORT` or `localhost:PORT`, so a web page that points the browser at your machine under another name gets nothing (421). It sends no CORS headers, so no other page can read an answer. Every change needs a token made when the server started and the page's own `Origin`; without them it answers 403. A `Content-Security-Policy` of `default-src 'self'` (no inline script) is sent with every page. Everything that came from a crawl is drawn as text, never as markup, and people appear only as counts. Looking at the page only reads the database and creates no folder or file.
 
@@ -1904,11 +1909,11 @@ ninshubur look acme-jobs            # one line per step, for a person
 ninshubur look acme-jobs --stream   # every event as a JSON line, page text included
 ```
 
-A look goes through the same fetcher as the daemon: every policy gate, robots.txt, every transport and byte check, then the adapter's parse, the declared fields and the content checks. It sends no conditional request (no `If-None-Match`), so there is always a page to show. It stores nothing: no item, no suggestion, no fetch state, no robots answer; it opens the database read-only. Its one write to the data is a line in `logs/fetch.jsonl` marked `"look": true` (besides booking its request in the shared clock, `explorer/pace.db`, as every fetch does: see [guardrails G44](guardrails.md#processes-on-one-data-folder)), and that line is how it is counted: in the day's byte budget, and against its own limit of one look per source per 10 minutes. That line is written however the look ends: a look refused by robots.txt or a policy gate, one that fails, and one stopped at the page's 60-second limit each leave their one line (with the bytes received so far), so the same host is not asked again before the 10 minutes are up. A refusal before the look starts (a source not admitted, paused, quarantined, past its review or looked at in the last 10 minutes) writes nothing. A source that is not in `config.yaml`, paused, quarantined (or otherwise not fetchable), past its trust review, looked at in the last 10 minutes, or refused by robots.txt or a policy gate is refused, and the refusal is printed as a step; the command exits 2. A fetch that fails or is flagged exits 1. `event_sites` takes its hosts from other sources' data, so it has no single page to look at: `ninshubur lookup EVENT` crawls one event's pages instead.
+A look goes through the same fetcher as the daemon: every policy gate, robots.txt, every transport and byte check, then the adapter's parse, the declared fields and the content checks. It sends no conditional request (no `If-None-Match`), so there is always a page to show. It stores nothing: no item, no suggestion, no fetch state, no robots answer; it opens the database read-only. All it writes to the data are log lines: one in `logs/fetch.jsonl` marked `"look": true`, one in `logs/requests.jsonl` for each robots.txt read or redirect, and a refusal in `logs/policy.jsonl` (besides booking its request in the shared clock, `explorer/pace.db`, as every fetch does: see [guardrails G44](guardrails.md#processes-on-one-data-folder)), and the line in `logs/fetch.jsonl` is how it is counted: in the day's byte budget, and against its own limit of one look per source per 10 minutes. That line is written however the look ends: a look refused by robots.txt or a policy gate, one that fails, and one stopped at the page's 60-second limit each leave their one line (with the bytes received so far), so the same host is not asked again before the 10 minutes are up. A refusal before the look starts (a source not admitted, paused, quarantined, past its review or looked at in the last 10 minutes) writes nothing. A source that is not in `config.yaml`, paused, quarantined (or otherwise not fetchable), past its trust review, looked at in the last 10 minutes, or refused by robots.txt or a policy gate is refused, and the refusal is printed as a step; the command exits 2. A fetch that fails or is flagged exits 1. `event_sites` takes its hosts from other sources' data, so it has no single page to look at: `ninshubur lookup EVENT` crawls one event's pages instead.
 
-**The daemon's live socket.** While the daemon (`ninshubur run --daemon`) runs, it serves the same events on a Unix socket, `run/live.sock` in the data folder. The socket is mode 0600 inside a 0700 folder, so only your own user can connect, and it is removed when the daemon exits. At most 4 viewers connect at once: a fifth takes the place of the one connected longest, which gets one `{"step": "closed"}` line saying so and is closed (the page's server also lets go of its place the moment the page closes its stream), and a viewer that stops reading is dropped rather than waited for, so a stuck viewer never slows a crawl. While someone watches, the socket also carries the page text the crawler saw, after the transport and byte checks pass: `{"step": "page", "kind": "json"|"html-text", "text": ..., "truncated": ...}`. JSON is sent as its text; HTML as the parser's text tree, one line per element, with a link's target written after it as plain text. Scripts, styles, frames and attributes never enter that tree. The text is cut at 256 KB and marked `truncated`. To watch from a terminal: `socat - UNIX-CONNECT:$HOME/.ninshubur/run/live.sock` (or the data folder you use).
+**The daemon's live socket.** While the daemon (`ninshubur run --daemon`) runs, it serves the same events on a Unix socket, `run/live.sock` in the data folder (Linux and macOS only). The socket is mode 0600 inside a 0700 folder, so only your own user can connect, and it is removed when the daemon exits. At most 4 viewers connect at once: a fifth takes the place of the one connected longest, which gets one `{"step": "closed"}` line saying so and is closed (the page's server also lets go of its place the moment the page closes its stream), and a viewer that stops reading is dropped rather than waited for, so a stuck viewer never slows a crawl. While someone watches, the socket also carries the page text the crawler saw, after the transport and byte checks pass: `{"step": "page", "kind": "json"|"html-text", "text": ..., "truncated": ...}`. JSON is sent as its text; HTML as the parser's text tree, one line per element, with a link's target written after it as plain text. Scripts, styles, frames and attributes never enter that tree. The text is cut at 256 KB and marked `truncated`. To watch from a terminal: `socat - UNIX-CONNECT:$HOME/.ninshubur/run/live.sock` (or the data folder you use).
 
-**Why page text never touches disk.** Ninshubur never stores a raw body, with one named exception, `gold build` (section 8g): items keep only declared fields, and the logs keep URLs, sizes and verdicts. The page text on the stream exists only in memory and on the socket (or on the stdout of `look --stream`); nothing writes it to a file, the database or a log. Tests put a marker string in a fixture page, watch it reach the viewer, then search every file in the data folder, the database included, and find it nowhere.
+**Why page text never touches disk.** Ninshubur never stores a raw page body, with one named exception, `gold build` (section 8g): items keep only declared fields, and the logs keep URLs, sizes and verdicts. The page text on the stream exists only in memory and on the socket (or on the stdout of `look --stream`); nothing writes it to a file, the database or a log. Tests put a marker string in a fixture page, watch it reach the viewer, then search every file in the data folder, the database included, and find it nowhere.
 
 **From the page.** Two routes serve the stream to the web page (section 8b):
 
@@ -1921,10 +1926,11 @@ Every event line is plain ASCII: non-ASCII characters, control characters, bidi 
 
 ## 8e. Is it standing still? Health and uptime
 
-**Heartbeats.** The daemon writes one line per tick and `ninshubur explore run` one per run (not `--dry-run`), in the data folder: the daemon to `logs/beats/YYYY-MM-DD.jsonl`, the explorer to `explorer/logs/beats/YYYY-MM-DD.jsonl` (its unit may write only `explorer/`): whether a source was due or there was a queued URL the explorer may read now, whether the work happened, and a short code for why not (`stop_file`, `offline`, `crawl_busy`, `crawl_stalled`, `clock_jump`, `tripwire`, `disk_quota`, `sandbox`, `byte_budget`, `too_many_errors`, `disk_full`, `store_error`, `tick_error:<Type>`). While a crawl runs longer than a tick the daemon also beats once per tick: the first beat comes 0.4 tick after the crawl starts and says it worked, each later one says `worked` only if a request finished since the one before (the newest row of the `fetches` table moved) or a wait the crawl can name is on (a host's Retry-After or its pacing gap), and otherwise `crawl_stalled`; a Crawl-delay longer than a tick that the crawl is sitting out shows as `crawl_stalled`. The daemon's line also carries how long the machine was suspended since its last tick (on Linux the boot clock's advance minus the monotonic clock's, exact from one second up; elsewhere the wall clock's advance minus the monotonic clock's, counted from one minute up because a shorter gain may be a time correction) and, on Linux, when the machine last started; the explorer's line carries that start too. Files are mode 0600, append-only, and removed once they are more than 35 days older than the third newest day with beats (so a wrong clock removes none at once). A line holds no page text and no URL.
+**Heartbeats.** The daemon writes one line per tick and `ninshubur explore run` one per run (not `--dry-run`), in the data folder: the daemon to `logs/beats/YYYY-MM-DD.jsonl`, the explorer to `explorer/logs/beats/YYYY-MM-DD.jsonl` (its unit may write only `explorer/`): whether a source was due or there was a queued URL the explorer may read now, whether the work happened, and a short code for why not (`stop_file`, `offline`, `crawl_busy`, `crawl_stalled`, `clock_jump`, `tripwire`, `disk_quota`, `sandbox`, `byte_budget`, `too_many_errors`, `disk_full`, `store_error`, `no_answer`, `server_error`, `order_refused`, `cycle_error`, `tick_error:<Type>`). While a crawl runs longer than a tick the daemon also beats once per tick: the first beat comes 0.4 tick after the crawl starts and says it worked, each later one says `worked` only if a request finished since the one before (the newest row of the `fetches` table moved) or a wait the crawl can name is on (a host's Retry-After or its pacing gap), and otherwise `crawl_stalled`; a Crawl-delay longer than a tick that the crawl is sitting out shows as `crawl_stalled`. The daemon's line also carries how long the machine was suspended since its last tick (on Linux the boot clock's advance minus the monotonic clock's, exact from one second up; elsewhere the wall clock's advance minus the monotonic clock's, counted from one minute up because a shorter gain may be a time correction) and, on Linux, when the machine last started; the explorer's line carries that start too. Files are mode 0600, append-only, and removed once they are more than 35 days older than the third newest day with beats (so a wrong clock removes none at once). A line holds no page text and no URL.
 
-**`ninshubur health`** prints `ok`, `degraded` or `stopped`, then one line per reason with since when. It exits 0, 1 or 2 for the three states; `--json` prints the same `state`, `since` and `why` that `/healthz` carries. Without `--no-daemon` (see `daemon_stopped`) it only reads (the STOP files, both databases opened read only, the hand-off folder, the lock files' ages, the heartbeats), so it works while the config or a database is broken; a part it cannot read is skipped, except main's own database, which is a reason of its own. Nineteen rules:
+**`ninshubur health`** prints `ok`, `degraded` or `stopped`, then one line per reason with since when. It exits 0, 1 or 2 for the three states; `--json` prints the same `state`, `since` and `why` that `/healthz` carries. Without `--no-daemon` (see `daemon_stopped`) it only reads (the STOP files, both databases opened read only, the hand-off folder, the lock files' ages, the heartbeats), so it works while the config or a database is broken; a part it cannot read is skipped, except main's own database, which is a reason of its own. The rules:
 
+- `source_row_unreadable` (degraded): a source's row in the database holds a value that can't be read; the line names the source and the column.
 - `database_replaced` (degraded): `ninshubur.db` was emptied, removed or swapped: the folder's `database.id` names another database. Stored items and admitted sources may be missing. Put the old file back, or delete `database.id` to keep the new one. A folder gets its `database.id` the first time this version opens its database. An older copy of the same database put back, or rows deleted inside it, is not seen.
 - `database_unreadable` (degraded): `ninshubur.db` is there and can't be read, because it is damaged or belongs to another user; the line says what to do. It reads what `ninshubur status` reads and the first rows of every table. Damage deep in a big table, such as the text of old items, is not seen.
 - `waits_unreadable` (degraded): `explorer/pace.db` is there and the waits that sites asked for (Retry-After) can't be read from it, so no site is asked, `ninshubur explore run` exits 1, `ninshubur explore status` shows a `waits:` line and each refused request is logged with the code `waits_unreadable` (not `retry_after`, which means a site said to wait). The line says what to do and what is lost. Ninshubur never deletes or replaces the file itself.
@@ -1955,11 +1961,11 @@ While a STOP file exists only its row is shown, since everything else is stopped
 
 **`/healthz`** answers `{"ok": true, "name": "ninshubur", "version": …, "state": …, "since": <epoch seconds or null>, "why": [{"code", "text", "since"}]}`. `ok` is true while the page process answers; `why` is empty when `state` is `ok`, holds at most 5 rows, and carries no page text and no URL (an `address_gone` row names one address as host and path, without its scheme; a `feed_unread` row names a feed by its host and a short mark). A reader that knows only `ok`, `name` and `version` keeps working. If the health check itself fails, the answer is `degraded` with the code `health_unreadable`. The page shows a banner above its notices for `degraded` and `stopped`, with the reasons and since when.
 
-**`ninshubur uptime --days N`** (default 7) prints, for the daemon and the explorer separately, the share of due cycles that worked, `n` (worked plus lost) and the hours excused. Older daemons beat once per tick, after the crawl, so a crawl longer than a tick and a half left a stretch with no beat; for such a stretch of at most 10 minutes, each period that holds a line of `logs/fetch.jsonl` (not a look) is credited as a worked cycle, at most the cycles the stretch is missing. The credited cycles are counted in the share, said in its line and printed on their own line (`credited`, with the share without them); `--json` has them as `credited`. A stretch with no fetch-log line stays lost. A beat that was due and did not work (a STOP file, a tripwire, a quota, an error) is a lost cycle; so is every cycle that should have run while the machine was awake and has no beat at all. A beat with nothing due, or one that found the machine offline, is in neither count; an explorer run whose sites had their pages for the day, or whose only order is paused, had nothing due. A run whose requests all went unanswered (`no_answer`) or got only server errors (`server_error`) did not work, and the runs after it stay due, and lost with the same reason, for as long as only those failed tries hold URLs back and no run worked earlier that UTC day (a site stopped for it counts only when at least two sites were silent since the last answer, or no other site ever answered); so do runs while URLs wait for an order whose file is refused (`order_refused`). Runs of versions before 25 Dec 2026 did not record that difference: those that read nothing and gave no reason stay lost, and a `not sure` line says how many there are (`unsure_runs` in `--json`). A pause is in neither count either: a stretch of at most 10 minutes (the watchdog's limit below, so the daemon was alive) with no beat, whose next beat found nothing due. Nothing waited, so no due cycle was lost; the report prints the pauses on their own line (`paused`: how many ticks, in how many pauses, how long) with each one's cause, the slowest step of the tick that ended it (`reload`, `due`, `crawl`, `decay`, `explorer_inbox`, `sweep`, `embed`, `suggest`), `between ticks` when that tick was quick, or `not recorded` for beats written before 21 Dec 2026. Each daemon beat carries those step times (`took_s`, `slow`, `slow_s`). A stretch with no beat that is not a pause or credited is lost, with the reason `no_beat`. Time the machine was suspended, offline or off is excused and printed beside the number, and so is the time a clock set forward added (Linux). Once such a clock is set back, the time the daemon ran under it counts as lost, because its heartbeats carry the wrong dates. An explorer run that found no network excuses the explorer for the hour before it, never the daemon and never a time the daemon was online; such a contradiction is printed as `not sure`. The count starts at the first heartbeat in the window; a stream that was already silent when the window opened, for more than 10 minutes (the explorer: an hour and a half), is counted from the window's start, so one that is dead for the whole window shows 0% and `no heartbeat since` its last one (`silent_since` in `--json`). When neither has written anything for the last hour and a half or more, those cycles are lost and a `not sure` line says that a machine asleep all that time would look the same. The hours before a restart of the machine are lost until something is written after it, and then excused: a machine that was off and one that was on with nothing of ours running look the same, so a `not sure` line says so while they are lost, and names the longest stretch, if it is over 24 hours, once they are excused (`restart_hours` in `--json` has all the hours). A stream last seen more than 35 days before the window is named with its last heartbeat and has no share. `--json` prints the same numbers, with `paused` per stream and the `pauses` list.
+**`ninshubur uptime --days N`** (default 7) prints, for the daemon and the explorer separately, the share of due cycles that worked, `n` (worked plus lost) and the hours excused. Older daemons beat once per tick, after the crawl, so a crawl longer than a tick and a half left a stretch with no beat; for such a stretch of at most 10 minutes, each period that holds a line of `logs/fetch.jsonl` (not a look) is credited as a worked cycle, at most the cycles the stretch is missing. The credited cycles are counted in the share, said in its line and printed on their own line (`credited`, with the share without them); `--json` has them as `credited`. A stretch with no fetch-log line stays lost. A beat that was due and did not work (a STOP file, a tripwire, a quota, an error) is a lost cycle; so is every cycle that should have run while the machine was awake and has no beat at all. A beat with nothing due, or one that found the machine offline, is in neither count; an explorer run whose sites had their pages for the day, or whose only order is paused, had nothing due. A run whose requests all went unanswered (`no_answer`) or got only server errors (`server_error`) did not work, and the runs after it stay due, and lost with the same reason, for as long as only those failed tries hold URLs back and no run worked earlier that UTC day (a site stopped for it counts only when at least two sites were silent since the last answer, or no other site ever answered); so do runs while URLs wait for an order whose file is refused (`order_refused`). Runs of versions before 25 Dec 2026 did not record that difference: those that read nothing and gave no reason stay lost, and a `not sure` line says how many there are (`unsure_runs` in `--json`). A pause is in neither count either: a stretch of at most 10 minutes (the watchdog's limit below, so the daemon was alive) with no beat, whose next beat found nothing due. Nothing waited, so no due cycle was lost; the report prints the pauses on their own line (`paused`: how many ticks, in how many pauses, how long) with each one's cause, the slowest step of the tick that ended it (`reload`, `due`, `crawl`, `decay`, `explorer_inbox`, `sweep`, `embed`, `suggest`, `clock`), `between ticks` when that tick was quick, or `not recorded` for beats written before 21 Dec 2026. Each daemon beat carries those step times (`took_s`, `slow`, `slow_s`). A stretch with no beat that is not a pause or credited is lost, with the reason `no_beat`. Time the machine was suspended, offline or off is excused and printed beside the number, and so is the time a clock set forward added (Linux). Once such a clock is set back, the time the daemon ran under it counts as lost, because its heartbeats carry the wrong dates. An explorer run that found no network excuses the explorer for the hour before it, never the daemon and never a time the daemon was online; such a contradiction is printed as `not sure`. The count starts at the first heartbeat in the window; a stream that was already silent when the window opened, for more than 10 minutes (the explorer: an hour and a half), is counted from the window's start, so one that is dead for the whole window shows 0% and `no heartbeat since` its last one (`silent_since` in `--json`). When neither has written anything for the last hour and a half or more, those cycles are lost and a `not sure` line says that a machine asleep all that time would look the same. The hours before a restart of the machine are lost until something is written after it, and then excused: a machine that was off and one that was on with nothing of ours running look the same, so a `not sure` line says so while they are lost, and names the longest stretch, if it is over 24 hours, once they are excused (`restart_hours` in `--json` has all the hours). A stream last seen more than 35 days before the window is named with its last heartbeat and has no share. `--json` prints the same numbers, with `paused` per stream and the `pauses` list.
 
 **The watchdog (Linux).** `deploy/linux/install.sh` gives the daemon's unit a 600-second watchdog. The daemon pings it after every tick that is not a lost cycle: one that worked, one with nothing due, one that found the machine offline, one that waits out a full disk (also when there is no room for the daemon's own first write; a daemon that starts on a disk with no room at all can't open its database and ends), or one where a manual `run` held the crawl. A daemon that misses 20 ticks in a row (each failed, or stalled mid-crawl) or hangs is killed by systemd, which writes where each thread was stuck to the journal and starts it again 30 seconds later, so `uptime` loses at most about 20 cycles to one fault before the restart. `journalctl --user -u ninshubur | grep -i watchdog` shows each kill. If you change `scheduler.tick_s`, the daemon asks for 20 of its ticks instead. Rerun `deploy/linux/install.sh` to add the watchdog to an installed unit; macOS and Windows have none.
 
-**`ninshubur uptime-backfill`** (run once; preview by default, `--write` keeps it) fills in the explorer's days before its first heartbeat. It reads `explorer_frontier.fetched_at` (read only) and makes one reconstructed beat per whole UTC hour: an hour with a page read worked; an hour with none while a URL was waiting (not dropped) is a lost cycle; an hour with nothing waiting is not counted. The beats go to `logs/beats-reconstructed/explorer.jsonl`, never into `logs/beats/`, and a re-run replaces that file. `ninshubur uptime` then prints them on their own line, marked `RECONSTRUCTED, not heartbeats` (and under `reconstructed` in `--json`), never added to the real count. The frontier cannot say whether the machine slept or was off, so every reconstructed hour counts as awake and its lost count is an upper bound. There is no reconstructed daemon count.
+**`ninshubur uptime-backfill`** (run once; preview by default, `--write` keeps it) fills in the explorer's days before its first heartbeat. It reads `explorer_frontier.fetched_at` (read only) and makes one reconstructed beat per whole UTC hour: an hour with a page tried worked, also when the try failed; an hour with none while a URL was waiting (not dropped) is a lost cycle; an hour with nothing waiting is not counted. The beats go to `logs/beats-reconstructed/explorer.jsonl`, never into `logs/beats/`, and a re-run replaces that file. `ninshubur uptime` then prints them on their own line, marked `RECONSTRUCTED, not heartbeats` (and under `reconstructed` in `--json`), never added to the real count. The frontier cannot say whether the machine slept or was off, so every reconstructed hour counts as awake and its lost count is an upper bound. There is no reconstructed daemon count.
 
 ## 8f. How well is it doing? The score
 
@@ -1976,10 +1982,10 @@ What the score does not show: it counts this installation only, the daemon's req
 ## 8d. Prompts and results from the page
 
 The page has six tabs, picked at the top or by the address: `#overview` (the default, section 8b), `#crawler` (section 8c),
-`#prompts`, `#results`, `#orders` (the orders of `ninshubur order`, section 6g) and `#performance` (section 8f). Prompts edits a profile's question, tries the edit on companies you already decided and shows the guardrail keys
+`#prompts`, `#results`, `#orders` (the orders of `ninshubur order`, sections 6h to 6n) and `#performance` (section 8f). Prompts edits a profile's question, tries the edit on companies you already decided and shows the guardrail keys
 read-only; Results lists every company once with its grade and evidence, lets you accept or dismiss, and carries the source
-scorecards. Both draw from the routes below, which also work on their own. Every route needs the page's token and its own
-`Origin`, answers 421 to another `Host`, and every write shows a preview that writes nothing before it takes effect.
+scorecards. Both draw from the routes below, which also work on their own. Every route needs the page's token and refuses another
+`Origin` (a write needs the page's own), answers 421 to another `Host`, and every write shows a preview that writes nothing before it takes effect.
 
 ### Editing a profile's question
 
@@ -2101,7 +2107,7 @@ Pages saved by an earlier version sit wherever `--out` pointed. Under `gold/`, t
 
 The folder `~/.ninshubur/` is the entire state. To move: install on the new machine (section 1),
 copy the folder, run `ninshubur check`, install the service. Keep the folder private (the
-installer sets 0700). Once licensed person data is enabled (Apollo, HubSpot; a later phase),
+Linux and macOS installers set 0700). Once licensed person data is enabled (Apollo, HubSpot; a later phase),
 treat that machine like the CRM: disk encryption, no shared logins, backups handled as CRM
 exports are.
 
@@ -2114,7 +2120,7 @@ exports are.
   a few MB per month. Bandwidth is a few MB per day.
 - **Your time:** the real cost. A first pass over a day's queue is 15 to 20 minutes;
   `suggest --plan` fits it to the time you have. Each source needs a few minutes of re-review every
-  90 to 180 days, and fetching stops automatically when a review lapses.
+  60 to 180 days, and fetching stops automatically when a review lapses.
 
 - **Models:** nothing is sent to a model unless you run `ninshubur qualify` (section 6c) or `ninshubur embed`,
   press Try it on the Prompts tab, or turn on `relevance.embeddings`. The local model is free; a remote one (`qualify`

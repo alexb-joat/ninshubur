@@ -5,7 +5,7 @@
   <img alt="Ninshubur: trusted sources in, declared fields out, timed suggestions" src="docs/img/banner-light.svg" width="720">
 </picture>
 
-**A general, policy-first crawler: allowlisted sources with trust tiers, declared fields only, raw pages never stored by a crawl, and hostile input quarantined, with its source held for your review. A page that only arrived half costs you nothing you already had.**
+**A general, policy-first crawler: allowlisted sources with trust tiers, declared fields only, raw pages never stored by a crawl, and input a detector flags held back, with its source held for your review. A page that only arrived half costs you nothing you already had.**
 
 What it finds becomes timed, costed suggestions you accept or dismiss. What counts as a good find is set by a profile you write: a job search is one profile, a client's list of target companies another. Nothing is ever executed automatically.
 
@@ -72,15 +72,15 @@ $ ninshubur suggest --top 1
 
 | Source trust policy | Declared extraction | Fail closed, degrade gracefully |
 |---|---|---|
-| A source is fetched only after a named reviewer admitted it through the H1–H8 checklist (`ninshubur sources test NAME`). Tiers 0–3 set starting reputation, review cadence and evidence weight. Links found in content become *candidates* for a human, not fetch targets; the two exceptions are an event site's speaker and sponsor pages and the explorer (below). | Every adapter ships a schema; `project()` keeps only those fields, sanitises them and drops the rest. A crawl's raw bodies never touch disk. | Transport, structure and content detectors quarantine bad items (hashes only), downgrade the source (`suspect`, then `quarantined`), hold the affected suggestions and keep serving from the last known-good snapshot. |
+| A source is fetched only after a named reviewer admitted it through the H1–H8 checklist (`ninshubur sources test NAME`). Tiers 0–3 set starting reputation, review cadence and evidence weight. Links found in content become *candidates* for a human, not fetch targets; the two exceptions are an event site's speaker and sponsor pages and the explorer (below). | Every adapter ships a schema; `project()` keeps only those fields, sanitises them and drops the rest. A crawl's raw page bodies never touch disk. | Transport, structure and content detectors hold back the items they flag (the quarantine keeps hashes only), downgrade the source (`suspect`, then `quarantined`), hold the affected suggestions and keep serving from the last known-good snapshot. |
 
-These are tested invariants: over 1,700 tests, including a malicious-input corpus, run on Linux, macOS and Windows with Python 3.11, 3.13 and 3.14 (the explorer's tests run on Linux only). Two runtime dependencies (httpx, PyYAML; `tzdata` is added on Windows). A model is called only when you run `ninshubur qualify` or `ninshubur embed`, press Try it on the Prompts tab, or turn on `relevance.embeddings` (the daemon then embeds new items). Only `qualify --slot router` or `--slot cloud` uses a remote model.
+These are tested invariants: the test suite, including a malicious-input corpus, runs on Linux, macOS and Windows with Python 3.11, 3.13 and 3.14 (the explorer's tests run on Linux only). Two runtime dependencies (httpx, PyYAML; `tzdata` is added on Windows). A model is called only when you run `ninshubur qualify` or `ninshubur embed`, press Try it on the Prompts tab, or turn on `relevance.embeddings` (the daemon then embeds new items). As shipped, the model runs on this machine; the `router` and `cloud` slots are off, and only `qualify --slot` asks them.
 
 ## Status
 
 This README describes the milestone Ninshubur is heading for. [docs/milestone.md](docs/milestone.md) lists where the code is still short of it.
 
-Phase 1 (policy core, rules-only analysis): `confs_tech`, `greenhouse`, `ashby`, `lever`, `workday`, `eightfold`, `phenom`, `atlassian`, `google_careers`, `hn`, `statuspage`, `feed`
+Phase 1 (policy core, rules-only analysis): `confs_tech`, `greenhouse`, `ashby`, `lever`, `workday`, `eightfold`, `phenom`, `atlassian`, `google_careers`, `hn`, `statuspage`, `feed`, `event_sites`
 (any RSS 2.0 or Atom feed you list), `openfda` (US drug labels and recalls in their own words, off by default; docs/USAGE.md, 6) adapters, plus `provider_docs` (LLM providers' model documentation, exported as a provider-facts file with `ninshubur export provider-facts`); builders `cfp_submit`, `conference_prospecting`, `service_request_lead`,
 `hiring_signal_outreach`, `tool_outage`; ICS calendar sink; Markdown/HTML/CSV exports; CLI. One LLM call, run by hand: `ninshubur qualify` asks a model the
 profile's own question about each company and keeps only answers that cite evidence lines it was shown (local model by default; see docs/USAGE.md, 6c).
@@ -185,10 +185,10 @@ The full operator guide is [docs/USAGE.md](docs/USAGE.md). In short:
 
 Suggestion kinds today: `conference_prospecting` (the companies and speakers listed on an upcoming or recently held event's site; see docs/USAGE.md),
 `cfp_submit` (call for papers closing in 3-90 days), `hiring_signal_outreach` (a target company or
-a matching role is hiring: Greenhouse, Ashby and Lever boards and HN "Who is hiring?" posts), `service_request_lead`
+a matching role is hiring: the job-board adapters above and HN "Who is hiring?" posts), `service_request_lead`
 (a public "seeking freelancer" style request matching the profile), `tool_outage` (a major incident
-at a provider in `tools_in_use`). A crawl sends nothing but its page requests: no push, no telemetry.
-A model is called only by `ninshubur qualify`, when you run it (a local model unless you name another).
+at a provider in `tools_in_use`). A crawl sends nothing but requests for pages and robots.txt: no push, no telemetry.
+A model is called only by `ninshubur qualify`, `ninshubur embed`, Try it and `relevance.embeddings` (a local model unless you name another).
 
 Offline: `ninshubur run --replay tests/samples` runs the real pipeline on the shipped samples.
 `python scripts/smoke.py` does that end to end in a temporary home; `pytest -q` runs the suite,
@@ -196,16 +196,16 @@ including the malicious-input corpus in `tests/test_malicious.py`.
 
 ## Known limits
 
-What it does not do yet, each with the place that shows it (a test, a doc or a line of code):
+What it does not do yet, each with the place that shows it (a test, a doc or a file of the code):
 
-- **The qualifier is not yet a filter.** With the prompt fixed in advance, no Claude model was shown to agree with one person's labels more often than a rater that always says "no". (docs/case-study.md:3)
-- **One labeller, small samples.** The case study rests on one person's labels; nobody else labelled, so there is no human-to-human agreement to compare against. (docs/case-study.md:204)
-- **The explorer runs on Linux only.** On macOS and Windows every `ninshubur explore` command refuses with the reason; the rest of Ninshubur runs as before. (tests/test_linux_only.py:3; ninshubur/explorer/__init__.py:21)
-- **A host whose robots.txt answers 401 or 403 is off limits** until a person has read its terms and recorded that exact answer as `robots_reviewed_status` for the source, and only on the adapter's fixed hosts. (ninshubur/fetch.py:1155; tests/test_fetch.py:237)
-- **Only a source with an adapter can be read.** A source names one of the adapters in `ninshubur/adapters/`; a site none of them reads stays closed until someone writes one, unless it publishes an Atom feed or an RSS feed (not the older RDF kind), which the `feed` adapter reads from the https URLs you list. (ninshubur/adapters/feed.py:31)
-- **Pages are read as the server sends them.** No browser or JavaScript engine is part of it (the runtime dependencies are httpx and PyYAML, and tzdata on Windows), so text a page builds in the browser is not seen. (pyproject.toml:12)
-- **The content detectors match known patterns.** Hidden characters, prompt-injection phrasing, active HTML and key-like strings are flagged by pattern; a hostile page that uses none of them is not flagged. (ninshubur/detectors.py:88)
-- **`forget` matches by name and leaves your own files as they are.** A namesake is forgotten and blocked too, a name that is only close is listed and not deleted, the explorer's folder is not searched; exported files, config and profiles that mention the name are listed, and crawled text that mentions a person is counted, neither is rewritten (a stored Hacker News comment recognised as a person offering their own work, and naming them, is deleted; the filter misses many); the retention sweep runs only while Ninshubur runs. (ninshubur/erase.py:10; ninshubur/schedule.py:1323)
+- **The qualifier is not yet a filter.** With the prompt fixed in advance, no Claude model was shown to agree with one person's labels more often than a rater that always says "no". (docs/case-study.md)
+- **One labeller, small samples.** The case study rests on one person's labels; nobody else labelled, so there is no human-to-human agreement to compare against. (docs/case-study.md)
+- **The explorer runs on Linux only.** On macOS and Windows every `ninshubur explore` command refuses with the reason; the rest of Ninshubur runs as before. (tests/test_linux_only.py; ninshubur/explorer/__init__.py)
+- **A host whose robots.txt answers 401 or 403 is off limits** until a person has read its terms and recorded that exact answer as `robots_reviewed_status` for the source, and only on the adapter's fixed hosts. (ninshubur/fetch.py; tests/test_fetch.py)
+- **Only a source with an adapter can be read.** A source names one of the adapters in `ninshubur/adapters/`; a site none of them reads stays closed until someone writes one, unless it publishes an Atom feed or an RSS feed (not the older RDF kind), which the `feed` adapter reads from the https URLs you list. (ninshubur/adapters/feed.py)
+- **Pages are read as the server sends them.** No browser or JavaScript engine is part of it (the runtime dependencies are httpx and PyYAML, and tzdata on Windows), so text a page builds in the browser is not seen. (pyproject.toml)
+- **The content detectors match known patterns.** Hidden characters, prompt-injection phrasing, active HTML and key-like strings are flagged by pattern; a hostile page that uses none of them is not flagged. (ninshubur/detectors.py)
+- **`forget` matches by name and leaves your own files as they are.** A namesake is forgotten and blocked too, a name that is only close is listed and not deleted, of the explorer's folder only the hand-off files are searched; exported files, config and profiles that mention the name are listed, and crawled text that mentions a person is counted, neither is rewritten (a stored Hacker News comment recognised as a person offering their own work, and naming them, is deleted; the filter misses many); the retention sweep runs only while Ninshubur runs. (ninshubur/erase.py; ninshubur/forget_orders.py; ninshubur/schedule.py)
 
 ## Layout
 
@@ -214,7 +214,7 @@ ninshubur/policy.yaml   shipped floor; ~/.ninshubur/policy.yaml may tighten, nev
 ninshubur/policy.py     allow_fetch, admission_check, allow_store, allow_llm
 ninshubur/schemas.py    SCHEMAS registry + project()
 ninshubur/detectors.py  transport / structure / content / behaviour detectors
-ninshubur/fetch.py      the ONLY network gate (robots, pacing, caps, redirects, conditional GET)
+ninshubur/fetch.py      the gate every request to a website goes through (robots, pacing, caps, redirects, conditional GET)
 ninshubur/ingest.py     quarantine, reputation, health, snapshots, items
 ninshubur/schedule.py   due sources, run_source, growth/backoff
 ninshubur/analyze/      relevance, timing, value, suggestion builders
@@ -234,7 +234,7 @@ person data (a name inside running text is not detected, and posting and comment
 with its code and test).
 
 The crawler doesn't fetch links it finds in a page, with one fenced exception: on an event site, up to 4
-pages per page whose path names speakers, sponsors, exhibitors, partners, the lineup or the agenda, on the
+pages per page whose address or link text names speakers, sponsors, exhibitors, partners, the lineup or the agenda, on the
 same site only (G17). The explorer is the one part that
 follows links. It fetches nothing until you run `ninshubur explore run`, `step` or `reach`, ask for one page with `ninshubur order try`
 (Try on a page on the Orders tab), or install its hourly timer

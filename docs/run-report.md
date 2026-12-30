@@ -61,7 +61,8 @@ A section whose table is missing from the database (an older schema) is left out
 ## What the page does not show
 
 - Any item title, link, host, or name of a company, person, source or profile. The report never selects those columns.
-- Any free text: `fetches.error`, `sources.health_reason`, notes, reasons and excerpts are not read into the report.
+- Any free text: `fetches.error` is only sorted into the codes above and never printed; `sources.health_reason`, notes, reasons
+  and excerpts are not read.
 - Why a fetch failed beyond its status class and, for refusals and findings, its code.
 - Whether the numbers are good. The page counts; it does not judge. It says nothing about the quality of a suggestion or
   a qualifier answer (`docs/case-study.md` is where that is measured).
@@ -75,4 +76,4 @@ A section whose table is missing from the database (an older schema) is left out
 
 The page records the time it was generated and the version that generated it. The default file name carries the UTC
 date, so building it again on another day gives a new file and leaves the earlier one alone; building it again on the same
-day, or with the same `-o` path, replaces that file.
+day replaces that file, and keeps one you changed as `<name>-kept-1`. A file named with `-o` is replaced.
