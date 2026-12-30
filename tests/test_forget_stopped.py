@@ -6,6 +6,7 @@ import pytest
 
 from ninshubur import erase, forget_orders
 from ninshubur.__main__ import main
+from ninshubur.sinks.ics import IcsSink
 from tests.test_erase import env  # noqa: F401 (the fixture)
 
 NAME = "Orla Vantongeren"
@@ -57,3 +58,31 @@ def test_a_file_that_could_not_be_rewritten_keeps_the_note(env, home, handed, mo
         m.setattr(forget_orders.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("read-only")))
         assert _forget(env, home)["order_files_not_read"]
     assert SAYS in _status(home, capsys)
+
+
+def test_lifting_the_name_takes_the_note_away(env, home, handed, monkeypatch, capsys):  # noqa: F811
+    def stopped(*a, **k):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(forget_orders, "apply_files", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            _forget(env, home)
+    assert SAYS in _status(home, capsys)
+    assert erase.lift(env.conn, "person", NAME.upper())
+    assert SAYS not in _status(home, capsys)
+
+
+def test_a_stop_while_the_calendar_is_rewritten_is_said_too(env, home, handed, monkeypatch, capsys):  # noqa: F811
+    def stopped(*a, **k):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(IcsSink, "write_all", stopped)
+        try:
+            assert main(["forget", "person", NAME, "--yes"]) != 0
+        except KeyboardInterrupt:
+            pass
+    assert SAYS in _status(home, capsys)
+    assert main(["forget", "person", NAME, "--yes"]) == 0
+    assert SAYS not in _status(home, capsys)

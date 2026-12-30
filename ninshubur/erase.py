@@ -1122,6 +1122,9 @@ def lift(conn: sqlite3.Connection, etype: str, query: str, log: JsonlLog | None 
         n = fg.lift(sorted(set(marks) | set(link_other)))
         fg.lift(sorted({m for _, own in found.values() for m in own} | set(link_names) | set(fg.seq_marks(etype, [query]))
                        | set(links)))
+        # an unfinished forget of a lifted name is not to be run again: that would put the name back on the list
+        for mark in {*marks, *(m for name in took for m in fg.marks(etype, [name]))}:
+            conn.execute("DELETE FROM meta WHERE key=?", (f"forget_files:{mark}",))
     if lifted is not None:
         lifted.extend(took + ([f"{others} other form(s) with a legal form"] if others else []))
     if (n or took or others) and log is not None:

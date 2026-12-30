@@ -142,7 +142,7 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   too and read again when needed. A name with no letter or digit is refused. A salted hash of the name goes on a forgotten list, so a later crawl does not store it
   again as a person record, or for a company as that company (for a person that includes namesakes); `--lift` takes it off (for a company also the name
   with or without a legal form, and it says which forgotten names it lifted). Deleted rows are overwritten
-  in the database file. `logs/policy.jsonl` records the erasure with a hash and counts, no name. If `forget` is stopped before it is done with the files, or could not read or rewrite one, `ninshubur status` says that it did not finish until you run the same `forget` again (the name itself is not kept, so it cannot finish by itself).
+  in the database file. `logs/policy.jsonl` records the erasure with a hash and counts, no name. If `forget` is stopped before it is done with the files, or could not read or rewrite one, `ninshubur status` says that it did not finish until you run the same `forget` again or take the name off with `--lift` (the name itself is not kept, so it cannot finish by itself).
   **Which names count as the same person:** capitals and punctuation don't matter, nor whether an accented letter is stored as one character or as a letter and its accent mark, and neither does a title or
   form of address (the usual ones) before a name of two or more words ("Dr. Max Weber", "Herr Max Weber" and "Max
   Weber" are one), nor a bracket of pronouns. A title written as two or three capitals may be initials, so it is not
