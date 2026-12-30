@@ -86,15 +86,19 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   before a "|"); the lines of the "Who wants to be hired?" form, such as "Willing to relocate:"; and phrases
   such as "I'm looking for a role", "available for freelance work", "hire me", "my wife is looking for a job".
   In a comment with no word of someone who hires, an email address or a phone number is enough, unless the
-  comment says "we" or looks for somebody. A comment shaped like a job post ("Company | Role | ...") is judged
-  by fewer of these. **Do not count on this to keep people's contacts out.** It was tested in December 2026 on
-  two sets of invented comments that the rules were not fitted to, 60 personal offers and 60 harmless comments
-  each. In the author's set it kept 6 of the 60 offers, half of them from small teams, and dropped 3 of the 60
-  harmless comments, one of them a company's job post. In a set written by a second reader it kept 22 of the
-  60 offers and dropped 9 of the 60 harmless comments. Neither is a rate for real threads. **An offer in
-  another language than English passes unless it holds an email address or a phone number**, and even then it
-  can be missed. What it misses is stored like any comment. It can also take a comment
-  for a self-offer that is none; a new one is then not stored.
+  comment says "we" or looks for somebody. Anyone's address counts, not only the writer's, and most runs of
+  nine or more digits, spaces and dashes count as a phone number, an arXiv number for example. An address
+  written as "name [at] site" is missed, and a contact in a comment that also says "we" or "salary" is mostly
+  kept. A comment shaped like a job post ("Company | Role | ...") is judged by fewer of these. **Do not count
+  on this to keep people's contacts out.** It was tested in December 2026 on three sets of invented comments.
+  In the author's set it kept 6 of 60 personal offers, half of them from small teams, and dropped 3 of 60
+  harmless comments, one of them a company's job post. In a second reader's set it kept 22 of 60 offers and
+  dropped 9 of 60 harmless comments. In a third set, written by a reader who had not seen the filter, it kept
+  14 of 30 offers and dropped 6 of 30 harmless comments; this was measured after two changes that the same
+  reader had asked for (before them it kept 15 and dropped 6). None of these is a rate for real threads. **An
+  offer in another language than English passes unless it holds an email address or a phone number**, and even
+  then it can be missed. What it misses is stored like any comment. It can also take a comment for a
+  self-offer that is none; a new one is then not stored.
 - **Recognised comments that are already stored are kept until you delete them.** The hourly sweep never
   does. A later fetch does not update them, so an edit their author makes does not reach your copy.
   `ninshubur status` and `ninshubur run` count them. `ninshubur sweep --dry-run` lists them, the words that
