@@ -900,7 +900,8 @@ class Scheduler:
         state = uj(row["state"])
         extra_hosts: set[str] = set()
         if "events" in spec.needs:
-            state["events"] = self.events_for(spec)
+            # an event on a denied host takes no place in the run: it is refused, which says nothing about its site
+            state["events"] = [ev for ev in self.events_for(spec) if not self.policy.host_denied(host_of(ev["url"]))]
         if spec.dynamic_hosts:
             extra_hosts = {host_of(ev["url"]) for ev in state.get("events", []) if ev.get("url")}
         extra_hosts |= source_hosts(adapter, src)  # hosts the person wrote into this source's params (feed): the same one gate

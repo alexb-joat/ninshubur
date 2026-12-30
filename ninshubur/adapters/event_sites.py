@@ -34,6 +34,9 @@ _TERM_RE = re.compile("|".join(PATH_TERMS), re.I)
 _NOT_A_PAGE = re.compile(r"\.(pdf|zip|gz|tgz|rar|7z|png|jpe?g|gif|webp|avif|svg|ico|mp3|mp4|mov|webm|docx?|xlsx?|pptx?|odt|ics|csv)$", re.I)
 MAX_FAILS = 3  # a site that failed this often in a row is no longer asked
 STILL_ANSWERS_S = 30 * DAY  # how long a site read once, and not asked again since, counts as one that answers
+# Refusals that say something about this program or its settings and nothing about the site: it was not asked, so it has not failed.
+_OURS = frozenset(f"refused:{c}" for c in ("byte_budget", "no_turn", "circuit_open", "retry_after", "waits_unreadable", "host_denied",
+                                           "review_overdue", "source_health"))
 PERSON_ROLES = {"speaker", "host", "panelist"}
 
 
@@ -69,7 +72,7 @@ class EventSites:
             if check_url(url) or not ev.get("uid"):
                 continue
             st = per_event.get(ev["uid"], {})
-            if st.get("flagged") or int(st.get("fails", 0)) >= MAX_FAILS:
+            if self.dropped(st):
                 continue
             start = ev.get("start") or 0.0
             end = ev.get("end") or start
@@ -118,12 +121,18 @@ class EventSites:
         """The coming events' sites no longer asked after ``MAX_FAILS`` failures, as the streak ``health`` reads: no run can
         fail on them any more, so a run that asks nothing takes the streak from here. None without one."""
         dead = [st for ev in events if (ev.get("start") or 0.0) >= now
-                and (st := (state.get("per_event") or {}).get(ev.get("uid"))) and int(st.get("fails", 0)) >= MAX_FAILS]
+                and (st := (state.get("per_event") or {}).get(ev.get("uid"))) and _gave_up(st)]
         if not dead:
             return None
         last = max(dead, key=lambda st: float(st.get("failed_at", now)))
         return {"n": max(int(st["fails"]) for st in dead), "since": min(float(st.get("failed_at", now)) for st in dead),
                 "last": last.get("code") or ""}
+
+    @staticmethod
+    def dropped(st: dict) -> bool:
+        """Whether the event with this state is no longer asked: its homepage failed ``MAX_FAILS`` times in a row, or an answer
+        failed a safety check."""
+        return bool(st.get("flagged")) or _gave_up(st)
 
     @staticmethod
     def event_uid(plan: FetchPlan) -> str:
@@ -242,6 +251,8 @@ class EventSites:
 
     # -- per-event state (called by the scheduler) ---------------------------------------------------
     def update_state(self, state: dict, plan: FetchPlan, *, ok: bool, codes: tuple[str, ...], now: float) -> None:
+        if not ok and _OURS.intersection(codes):
+            return
         uid = self.event_uid(plan)
         per_event = state.setdefault("per_event", {})
         st = per_event.setdefault(uid, {"fails": 0, "pages": 0})
@@ -253,7 +264,7 @@ class EventSites:
             st["pages"] = int(st.get("pages", 0)) + 1
             st["fails"] = 0
         else:
-            st["fails"] = int(st.get("fails", 0)) + 1
+            st["fails"] = _fails(st) + 1
             st["failed_at"], st["code"] = now, str(codes[0]) if codes else ""
         bad = [c for c in codes if c in ("off_host_redirect", "content_type_mismatch", "body_too_large", "decompression_bomb",
                                          "structure_limit", "too_many_items", "schema_drift", "binary_magic", "cert_error")]
@@ -274,6 +285,15 @@ def _marked_noindex(doc, headers: dict[str, str]) -> bool:
     return any((n.attrs.get("name") or "").strip().lower() in ("robots", "ninshubur")
                and {"noindex", "none"} & set(re.split(r"[,\s]+", (n.attrs.get("content") or "").lower()))
                for n in doc.find_all("meta"))
+
+
+def _fails(st: dict) -> int:
+    """Failures in a row. An older version also counted our own refusals: those are none."""
+    return 0 if st.get("code") in _OURS else int(st.get("fails", 0))
+
+
+def _gave_up(st: dict) -> bool:
+    return _fails(st) >= MAX_FAILS
 
 
 def _join(page_url: str, href: str) -> str:

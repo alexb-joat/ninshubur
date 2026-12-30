@@ -96,6 +96,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- An event's site is no longer given up because of Ninshubur's own limits. Three runs with the daily byte budget spent (or a pause, a missing turn, a denied host) counted as three failures of the site, and the event was never asked again. Our own refusals now count against no event, and events dropped that way are asked again.
 - A `Crawl-delay` with a unit or a decimal comma is kept: `10s` and `1,5` were dropped and the site was asked every second. Minutes, hours and days count as such, and of `5-10` the longer wait.
 - A robots.txt with a slip is obeyed: a rule or `User-agent` line without its colon (`Disallow /private`), or with one letter wrong (`Disalow`, `Dissallow`, `User-agnet`). The file is read as written and with the slips put right, and a page is asked for only when both readings allow it. The rules of a robots.txt answered with 201, 202 or 203 are followed too (they were read as no rules); a 202 without rules and a 206, a part of the file, leave the site alone and are asked again in ten minutes.
 - robots.txt is asked about the exact path the site will be sent. An address with `..` or `.` in its path (`/public/../private/a`), in a link or a redirect, passed a `Disallow: /private` and the page was fetched. An address with these signs encoded (`%2e%2e`), doubled slashes or backslashes is refused when any way of reading it is disallowed, and a link on an event page is judged by the path it leads to.
