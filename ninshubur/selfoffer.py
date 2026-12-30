@@ -298,3 +298,67 @@ def sort_comment(text: str | None) -> str:
     if _REQUEST.search(text) and not _HAND.search(text) and not _BOAST.search(text):
         return "request"
     return "neither"
+
+
+# --- phone numbers in what is stored -----------------------------------------------------------------------------------------
+# A link stays as it is (a posting's id looks like a phone number), unless it is one that dials.
+_LINK = re.compile(r"\b(?:https?://)?(?:www\.)?(?:wa\.me/|api\.whatsapp\.com/send/?\?phone=)\+?\d[\d-]{6,20}"
+                   r"|https?://\S+|(?<![\w.@-])(?:[\w-]{1,63}\.){1,5}[a-z]{2,24}/\S*", re.IGNORECASE)
+_DIALLED = re.compile(_PHONE)
+_DIALS = re.compile(r"wa\.me/|whatsapp\.com/send", re.IGNORECASE)
+_MORE = re.compile(r"(?:(?:[ ()\u2010-\u2015\u2212-]|\.(?=\d)){0,4}+\d++)++")  # what follows the 20 characters that ``_PHONE`` reads
+_ENDS = re.compile(r"\d\.\s")  # "... 900123. 3 seats": the number ends with its sentence
+_CALL = re.compile(r"\b(?:tel|phone|call|text|mobile|cell|whats-?app|signal|sms|ring)\b[^\w+(]{0,3}(?:(?:me|us|on|at|is)\b[^\w+(]{0,2}){0,2}$",
+                   re.IGNORECASE)
+# A word that names another kind of number, just before it.
+_NAMED = re.compile(r"\b(?:order|case|tag|ticket|ref(?:erence)?|req(?:uisition)?|job|id|issue|pr|build|version|invoice|isbn|issn|doi|arxiv|patent"
+                    r"|commit|serial|iso|iec|rfc|pages?|posting|windows)\b[^\w+(]{0,3}(?:(?:id|no|number)\b[^\w+(]{0,3})?$", re.IGNORECASE)
+_MONEY = re.compile(r" ?(?:[€$£]|(?:eur|usd|gbp|chf|pln|nok|sek|dkk|czk|rsd|euros?|dollars?|k|users|rows|customers)\b)", re.IGNORECASE)
+_CLOCK = r"(?:[01]?\d|2[0-3])\.[0-5]\d"
+_NUMBER = re.compile("|".join((
+    r"\d{16,}|1[4-9]\d{8}(?:\d{3})?",                                         # a long id; a time in seconds or milliseconds
+    r"[1-9]\d{0,2}(?:[ .]\d{3})*[ .]000(?:" + _TO + r"[1-9]\d{0,2}(?:[ .]\d{3})*[ .]000)?",  # 100 000 000; 12 500 000 - 15 000 000
+    r"[1-9]\d{0,2}[ .]?\d{2}0" + _TO + r"[1-9]\d{0,2}[ .]?\d{2}0",            # 120000 - 150000, 12 500 - 15 000
+    r"\d{1,2}\.\d{7,}",                                                       # 3.14159265
+    r"\(" + _YEAR + r"\) [1-9]\d{0,2}(?: \d{3})* 000",                       # (2024) 45 000 000
+    _CLOCK + _TO + _CLOCK, _YEAR + _DASH + _MONTH + _DASH + _DAY + " " + _CLOCK,
+    _YEAR + r"(?:[ -]{1,3}" + _YEAR + ")+",                                   # 2019 2020 2021
+    r"\d{1,4}\.\d{1,4}\.\d(?:\.\d+)+|\d{1,4}\.\d\.\d+\.\d+",                  # 10.0.19045.3803
+)))
+
+
+def _hide(m: re.Match) -> str:
+    text, start, number = m.string, m.start(), m.group(0)
+    before = text[max(0, start - 30):start]
+    if number[0] == "+" or _CALL.search(before):
+        return "[phone]"
+    if _NUMBER.fullmatch(number):
+        return number
+    other = number[0] not in "(0" and (before.endswith(("$", "€", "£")) or _NAMED.search(before) or _MONEY.match(text, m.end()))
+    return number if other else "[phone]"
+
+
+def _hide_in(part: str) -> str:
+    out, at = [], 0
+    for m in _DIALLED.finditer(part):
+        if m.start() < at:
+            continue
+        shown, end = _hide(m), m.end()
+        if shown == "[phone]":
+            if (stop := _ENDS.search(m.group(0))) and sum(map(str.isdigit, m.group(0)[:stop.start() + 1])) >= 9:
+                end = m.start() + stop.start() + 1
+            elif len(m.group(0)) > 18 and (more := _MORE.match(part, end)):
+                end = more.end()
+        out += [part[at:m.start()], shown if shown == "[phone]" else part[m.start():end]]
+        at = end
+    return "".join((*out, part[at:]))
+
+
+def hide_phones(text: str) -> str:
+    """``text`` with "[phone]" for each phone number. Links, addresses, dates, amounts, versions and named ids stay. A number
+    written another way (in words, seven digits and fewer) is not seen."""
+    out, at = [], 0
+    for m in _LINK.finditer(text):
+        out += [_hide_in(text[at:m.start()]), "[phone]" if _DIALS.search(m.group(0)) and m.group(0)[-1].isdigit() else m.group(0)]
+        at = m.end()
+    return "".join((*out, _hide_in(text[at:])))
