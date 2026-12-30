@@ -215,29 +215,47 @@ def is_self_offer(text: str | None) -> bool:
 # Below, the question is turned round: a comment stays only when it is clearly a company's job ad or a request to hire.
 _WORKBOX = (r"(?:jobs?|careers?|hiring|hr|rh|talento?|recruit\w{0,9}|recrut\w{0,9}|apply|people|team|work|bewerbung\w{0,2}|karriere"
             r"|empleo|vagas|praca|posao|lavoro|kariera|interns?|join)")
-_TRADE = r"(?:engineer|developer|designer|programmer|artist|manager|analyst|technician|writer)"
-# What somebody who hires writes.
+_TRADE = (r"(?:(?:engineer|developer|designer|programmer|artist|manager|analyst|technician|writer|tester|scientist|administrator|architect|editor"
+          r"|recruiter|nurse|welder|plumber|accountant)s?\b(?!['’])|(?:entwickler|ingenieur|programmier|développeu|ingénieur|desarrollador|programador"
+          r"|ingenier|desenvolvedor|engenheir|sviluppator|programmator|ontwikkelaar|разработчик|программист|инженер|тестировщик|розробник|програміст"
+          r"|інженер|programist|inżynier|tester|inženjer|programer|програмер|инжењер)\w*)")
+# The trade is what is sought: near the verb, with no comma and no "as" between ("we seek projects as designers", "we seek a team, two designers").
+_SOUGHT = r"(?:(?!\b(?:as|als|como|comme|come|jako|kao|как|як|for|für|para|pour|per|для)\b)[^.!?|,:;]){0,50}?\b" + _TRADE
+# What only somebody who hires writes: one of these is enough.
 _AD = re.compile("|".join((
     r"\b" + _WORKBOX + r"@|/(?:careers|jobs|vacanc\w+|join|karriere|stellen)\b|\b(?:careers|jobs)\.",
-    r"\b(?:we|[A-Z]\w+ (?:is|are))(?:['’]re)?(?: are| is)?(?: now| still| also| currently)? (?:hiring|recruiting|looking for|seeking|searching for)\b",
-    r"\bstill hiring\b|^hiring\b|\bnow hiring\b|\bwe (?:need|want|seek)\b|\bjoin (?:us|our)\b|\bwork with us\b",
-    r"\bour (?:team|company|startup|client)\b.{0,60}\b(?:needs|seeks|is (?:hiring|growing|looking))\b",
-    r"\b(?:send|submit|email|include) (?:us )?(?:your|a|an) (?:short )?(?:cv|r[ée]sum[ée]|letter|application|portfolio)\b",
-    r"\bto apply\b|\bapply (?:at|by|here|before|via|to|on|through|now)\b|\bapply:",
-    r"\b(?:closing date|vacanc(?:y|ies)|open (?:roles?|positions?)|job openings?|visa sponsorship (?:available|offered|possible))\b",
-    r"(?<!that )(?<!who )(?<!body )(?<!anyone )(?<!you )\b(?:seeks|needs)\b.{0,40}\b" + _TRADE + r"\b|\b" + _TRADE + r" wanted\b(?!\?)",
-    r"\(m/w/d\)|\bwir suchen\b|\bstell(?:t|en) ein\b|\bbewerb\w+|\brecrut(?:e|ons|ement)\b|\benvoyez\b.{0,20}\bcv\b",
-    r"\bnous (?:cherchons|recherchons|embauchons)\b|\bbuscamos\b|\bcontratamos\b|\benv[ií]a (?:tu|su)\b|\bprocuramos\b|\bempresa procura\b",
-    r"\bcandidaturas\b|\bcerchiamo\b|\bassumiamo\b|\binviare cv\b|\bwij zoeken\b|\bvacature\b",
-    r"\bкомпания\b.{0,40}\bищет\b|\bищем\b|\bвакансия\b|\bв (?:нашу )?команду\b|\bоткликайтесь\b|\bрезюме на\b",
-    r"\bшукаємо\b|\bкомпанія\b.{0,30}\bшукає\b|\bнадсилайте\b|\bвакансія\b|\bтражимо\b|\bзапошљава\w*",
-    r"\bzapošljava\w*|\btražimo\b|\bprijave na\b|\bzatrudni\w+|\bszukamy\b|\bposzukujemy\b|\bCV na adres\b|招聘|诚聘|我们.{0,6}招",
+    r"\b(?:we|[A-Z]\w+ (?:is|are))(?:['’]re)?(?: are| is)?(?: now| still| also| currently)? (?:hiring|recruiting)\b(?! managers?\b)|\bstill hiring\b",
+    r"\b(?:we|[A-Z]\w+ (?:is|are))(?:['’]re)?(?: are| is)?(?: now| still| also| currently)? (?:looking for|seeking|searching for|need|want|seek)\b"
+    + _SOUGHT,
+    r"(?<!that )(?<!who )(?<!body )(?<!anyone )(?<!you )\b(?:seeks|needs)\b" + _SOUGHT,
+    r"\bhow to apply\b|\bapply (?:at|via)\b|\bapply:|\bclosing date\b",
+    r"\(m/w/d\)|\bwir stellen\b.{0,40}\bein\b|\bnous (?:embauchons|recrutons)\b|\bcontratamos\b|\bempresa procura\b|\bassumiamo\b|\bvacature\b",
+    r"\b(?:wir suchen|nous (?:cherchons|recherchons)|buscamos|procuramos|cerchiamo|wij zoeken|ищем|шукаємо|тражимо|tražimo|szukamy|poszukujemy)\b"
+    + _SOUGHT,
+    r"\bкомпания\b.{0,40}\bищет\b|\bоткликайтесь\b|\bкомпанія\b.{0,30}\bшукає\b",
+    r"\bзапошљава\w*|\bzapošljava\w*|\bzatrudni\w+|\bCV na adres\b|招聘|诚聘|我们.{0,6}招",
 )), re.IGNORECASE)
+# What somebody who hires writes, and others too: two different ones are needed, or a company's line of fields.
+_HINTS = tuple(re.compile(p, re.IGNORECASE) for p in (
+    r"\b(?:we|[A-Z]\w+ (?:is|are))(?:['’]re)?(?: are| is)? (?:looking for|seeking|searching for)\b|\bwe (?:need|want|seek)\b",
+    r"^hiring\b|\bnow hiring\b(?! managers?\b)|\bvacanc(?:y|ies)\b|\bopen (?:roles?|positions?)\b|\bjob openings?\b|\b" + _TRADE + r" wanted\b(?!\?)",
+    r"\bjoin (?:us|our)\b|\bwork with us\b|\bour (?:team|company|startup)\b.{0,60}\bis growing\b", r"\bto apply\b|\bapply (?:by|here|before|on|through|now)\b",
+    r"\b(?:send|submit|email|include) (?:us )?(?:your|a|an) (?:short )?(?:cv|r[ée]sum[ée]|letter|application|portfolio)\b", r"\bваканс[иі]я\b",
+    r"\bvisa sponsorship (?:available|offered|possible)\b",
+    r"\b(?:wir suchen|nous (?:cherchons|recherchons)|buscamos|procuramos|cerchiamo|wij zoeken|ищем|шукаємо|тражимо|tražimo|szukamy|poszukujemy)\b",
+    r"\bbewerbung(?:en)? (?:an|bis|per)\b|\bcandidaturas (?:a|para)\b|\benv[ií]a (?:tu|su)\b|\benvoyez\b.{0,20}\bcv\b|\binviare cv\b|\bрезюме на\b"
+    r"|\bнадсилайте\b|\bprijave na\b",
+))
 # What a company's line of fields has and a person's rarely has. "Full-time" and "Remote" are in both, so they say nothing.
 _POST = re.compile(r"\b(?:visa|sponsor\w*|equity|salary|multiple roles|we|our|on-?site|hybrid|YC [WSF]\d\d|series [a-e]|\d+ people|CDI|somos|мы|ми)\b"
                    r"|[$€£]\s?\d|\d\s?k\b|\b(?:EUR|USD|GBP|CHF|NOK)\b", re.IGNORECASE)
 _CVISH = re.compile(r"\b\d+\+? ?(?:years|yrs)\b(?! of exp\w* (?:needed|required))|\b(?:eur|usd|gbp|[$€£])\s?/\s?(?:h|d)"
-                    r"|(?:\bper|\ban?|/) ?(?:hour|hr|day)\b|github\.com/|\b(?:r[ée]sum[ée]|portfolio|cv)\s*:", re.IGNORECASE)
+                    r"|(?:\bper|\ban?|/) ?(?:hour|hr|day)\b|github\.com/|^(?:freelance|contractor)|\bfrom [$€£]?\d+ ?(?:eur|usd|gbp|[$€£])"
+                    r"|\b(?:r[ée]sum[ée]|portfolio|cv)\s*:", re.IGNORECASE)
+# One person may write this and still speak for a company.
+_WE_HIRE = re.compile(r"\bwe(?:['’]re| are)(?: now| still| also| currently)? hiring\b(?! managers?\b)", re.IGNORECASE)
+_TO_ME = re.compile(r"\b(?:e-?mail|mail|reach|contact|write(?: to)?|ping|message|dm|ask)(?: out to)? me\b", re.IGNORECASE)
+_WE = re.compile(r"\b(?:we|our)\b", re.IGNORECASE)
 # The writer speaks as one person.
 _FIRST = re.compile(r"\b(?:i['’]m|i am|i have|i can|i do|i['’]ve|i['’]d|me|my|mine|ich|mir|je|mon|ma|mes|yo|soy|busco|mi|eu|sou|я|мне|мой|моя"
                     r"|мене|мені|jestem|sam|мој|moj|suche|cherche|procuro|cerco|ищу|шукаю|szukam|tražim|тражим)\b|我(?!们)", re.IGNORECASE)
@@ -255,17 +273,17 @@ _NEEDS_WORK = re.compile("|".join((
     r"\bopen to (?:work|offers|opportunit\w+)\b|\bnotice period\b",
     r"\b(?:suchen?|busc(?:o|amos)|procur(?:o|amos)|cherch(?:e|ons)|cerc(?:o|hiamo)|zoek(?:en)?|brauchen?|necesit(?:o|amos)|precis(?:o|amos) de"
     r"|ищ(?:у|ем)|шука(?:ю|ємо)|нуж(?:ен|на|но|ны)|потріб(?:ен|на|но)|szuka(?:m|my)|potrzebuj\w{1,3}|traži(?:m|mo)|тражи(?:м|мо)|treba (?:mi|nam))"
-    r"\s+(?:\w+\s+){0,2}?" + _WORKWORD + "|找工作|求职|接外包",
+    r"\s+(?:\w+\s+){0,2}?(?:" + _WORKWORD + r"|(?:kunden|clientes|clienti|clients|klient|klanten|клиент|клієнт|заказ|замовлен|проект)\w*)|找工作|求职|接外包",
 )), re.IGNORECASE)
-_NO_JOB = r"(?!.{0,30}\b(?:job|role|position|work|gig|internship|opportunity|mentor|seat|team|company|startup)\b)"
+_NO_JOB = r"(?!.{0,30}\b(?:job|role|position|work|gig|internship|opportunity|mentor|seat|team|company|startup|boss|manager|employer)\b|.{0,30}['’]s\b)"
 _REQUEST = re.compile("|".join((
     r"\bseeking\s+freelancers?\b",
     r"\b(?:i|we)(?:['’]m|['’]re| am| are)? (?:need|want to hire|looking for|searching for|seeking|after) (?:an?|some|someone|somebody)\b" + _NO_JOB,
     r"^(?:looking for|seeking|need|wanted:?|searching for) (?:an?|some\w*) " + _NO_JOB,
     r"\b(?:recommend|know|is there) (?:an?|some|any)\w* (?:person|freelancer|agency|developer|designer|firm|company|one|body)\b",
-    r"\b(?:our|my|a) budget\b|\bbudget\b.{0,20}\d|\bpaid per\b|\bwe(?:['’]d| would| will|['’]ll) pay\b|\bfixed price please\b",
+    r"\bbudget\b(?![ -]friendly).{0,20}\d|\bpaid per\b|\bwe(?:['’]d| would| will|['’]ll) pay\b|\bfixed price please\b",
     r"\bich brauche\b|\bje cherche un (?:développeur|graphiste|freelance)\b|\bnecesito (?:un|una|a)\b|\bpreciso de\b|\bнужен\b|\bпотрібен\b",
-    r"\btreba (?:mi|nam)\b|\bpotrzebuj\w+\b|\bpresupuesto\b|找人|预算",
+    r"\btreba (?:mi|nam)\b|\bpotrzebuj\w+\b|\bpresupuesto\b|找人|预算.{0,6}\d",
 )), re.IGNORECASE)
 # "Need a site? I build them": the question of somebody who offers, and the words that go with one.
 _HAND = re.compile(r"^(?:need|looking for|want)\b[^.?]{0,60}\?|\?\s*(?:i|we|that is|that['’]s)\b.{0,40}\b(?:do|can|am|have)\b"
@@ -289,7 +307,9 @@ def sort_comment(text: str | None) -> str:
         return "neither"
     if _WANTED.match(text):
         return "request"
-    ad, one_person = _AD.search(text), _FIRST.search(text)
+    hints = sum(bool(rx.search(text)) for rx in _HINTS)
+    ad = _AD.search(text) or hints > 1
+    one_person = _FIRST.search(_TO_ME.sub("", text) if _WE.search(text) else text) and not _WE_HIRE.search(text)
     offer = offer_words(text)
     if offer and not (ad and not one_person and _OWN.fullmatch(offer)):  # a bare address says nothing against a clear ad
         return "neither"
@@ -297,7 +317,7 @@ def sort_comment(text: str | None) -> str:
         return "neither"
     if ad and not one_person:
         return "ad"
-    if (ad or not one_person and _POST.search(text)) and company_of(text) and not _CVISH.search(text):
+    if (ad or not one_person and (hints or _POST.search(text))) and company_of(text) and not _CVISH.search(text):
         return "ad"
     if _REQUEST.search(text) and not _HAND.search(text) and not _BOAST.search(text):
         return "request"
@@ -316,13 +336,15 @@ _CALL = re.compile(r"\b(?:tel|phone|call|text|mobile|cell|whats-?app|signal|sms|
                    re.IGNORECASE)
 # A word that names another kind of number, just before it.
 _NAMED = re.compile(r"\b(?:order|case|tag|ticket|ref(?:erence)?|req(?:uisition)?|job|id|issue|pr|build|version|invoice|isbn|issn|doi|arxiv|patent"
-                    r"|commit|serial|iso|iec|rfc|pages?|posting|windows)\b[^\w+(]{0,3}(?:(?:id|no|number)\b[^\w+(]{0,3})?$", re.IGNORECASE)
-_MONEY = re.compile(r" ?(?:[€$£]|(?:eur|usd|gbp|chf|pln|nok|sek|dkk|czk|rsd|euros?|dollars?|k|users|rows|customers)\b)", re.IGNORECASE)
+                    r"|commit|serial|iso|iec|rfc|cve|sha|ein|vat|zip|grant|pages?|posting|windows)\b"
+                    r"[^\w+(]{0,3}(?:(?:id|no|number)\b[^\w+(]{0,3})?$", re.IGNORECASE)
+_MONEY = re.compile(r" ?(?:[€$£]|(?:eur|usd|gbp|chf|pln|nok|sek|dkk|czk|rsd|euros?|dollars?|k|users|rows|records|events|customers)\b)", re.IGNORECASE)
 _CLOCK = r"(?:[01]?\d|2[0-3])\.[0-5]\d"
 _NUMBER = re.compile("|".join((
     r"\d{16,}|1[4-9]\d{8}(?:\d{3})?",                                         # a long id; a time in seconds or milliseconds
     r"[1-9]\d{0,2}(?:[ .]\d{3})*[ .]000(?:" + _TO + r"[1-9]\d{0,2}(?:[ .]\d{3})*[ .]000)?",  # 100 000 000; 12 500 000 - 15 000 000
     r"[1-9]\d{0,2}[ .]?\d{2}0" + _TO + r"[1-9]\d{0,2}[ .]?\d{2}0",            # 120000 - 150000, 12 500 - 15 000
+    r"\d{1,3}\.\d{4,6} -?\d{1,3}\.\d{4,6}",                                   # 40.7128 -74.0060
     r"\d{1,2}\.\d{7,}",                                                       # 3.14159265
     r"\(" + _YEAR + r"\) [1-9]\d{0,2}(?: \d{3})* 000",                       # (2024) 45 000 000
     _CLOCK + _TO + _CLOCK, _YEAR + _DASH + _MONTH + _DASH + _DAY + " " + _CLOCK,
