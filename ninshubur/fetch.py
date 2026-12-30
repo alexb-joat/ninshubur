@@ -226,16 +226,16 @@ def redirect_target(base: str, location: str) -> str | None:
 
 
 class StopFileTransport(httpx.AsyncBaseTransport):
-    """Refuses every request while the global STOP file exists. It is the outermost transport, so it is asked right
+    """Refuses every request while the global STOP file (or any other it is given) exists. It is the outermost transport, so it is asked right
     before each request (robots.txt and redirect hops included), not once per run."""
 
-    def __init__(self, inner: httpx.AsyncBaseTransport, stop_file: Path):
+    def __init__(self, inner: httpx.AsyncBaseTransport, *stop_files: Path):
         self.inner = inner
-        self.stop_file = stop_file
+        self.stop_files = stop_files
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        if self.stop_file.exists():
-            raise FetchStopped(f"{self.stop_file.name} exists: all fetching is stopped (`ninshubur resume` starts it again)",
+        if any(p.exists() for p in self.stop_files):
+            raise FetchStopped(f"{self.stop_files[0].name} exists: all fetching is stopped (`ninshubur resume` starts it again)",
                                request=request)
         return await self.inner.handle_async_request(request)
 
@@ -929,7 +929,7 @@ class Fetcher:
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
                  now: Callable[[], float] = time.time,
                  resolve: Callable[[str], list[str]] | None = None,
-                 stop_file: Path | None = None, look: bool = False):
+                 stop_file: Path | None = None, also_stop: Path | None = None, look: bool = False):
         # ``look``: one on-demand fetch for the Crawler screen (look.py). No conditional request, so a page always comes
         # back; robots.txt honoured but its answer kept in memory; nothing written to the database; one fetch-log line
         # marked ``"look": true``, which is how the look's bytes and its rate limit are counted.
@@ -960,13 +960,14 @@ class Fetcher:
         # The global STOP file sits in the data folder. The explorer's fetchers are made with the explorer's own folder
         # as ``home``, so they pass ``stop_file`` to point at the same file.
         self.stop_file = Path(stop_file) if stop_file else Path(home) / "STOP"
+        self.stop_files = (self.stop_file, *([Path(also_stop)] if also_stop else []))  # ``explore reach``: the explorer's own too
         # The STOP file's folder is the data folder for the crawler and the explorer alike, so both book from one clock.
         shared = SharedPace(pace_path(self.stop_file.parent), now,
                             on_error=lambda e: self.policy_log.write({"event": "pace_shared_unavailable", "error": e}))
         self.gate = HostGate(min(float(cfg.get("scheduler", "per_host_rps", default=1.0)),
                                  float(policy.get("fetch", "per_host_rps_max", default=1.0))), sleep, now, shared)
         self._client = httpx.AsyncClient(
-            transport=StopFileTransport(PinnedTransport(inner, self._pinned), self.stop_file), follow_redirects=False, trust_env=False, verify=True,
+            transport=StopFileTransport(PinnedTransport(inner, self._pinned), *self.stop_files), follow_redirects=False, trust_env=False, verify=True,
             timeout=httpx.Timeout(30.0, connect=10.0), headers={"User-Agent": cfg.user_agent, "Accept-Encoding": "gzip"},
             # A jar that accepts no domain: a Set-Cookie is neither kept nor sent back, to that site or any other.
             cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
@@ -979,7 +980,7 @@ class Fetcher:
 
     @property
     def stopped(self) -> bool:
-        return self.stop_file.exists()
+        return any(p.exists() for p in self.stop_files)
 
     # -- public ---------------------------------------------------------------------------------
     def bytes_today(self) -> float:
