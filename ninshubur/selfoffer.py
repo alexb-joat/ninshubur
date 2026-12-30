@@ -68,9 +68,22 @@ _EMPLOYER = re.compile(
     r"(?:(?:developer|engineer|designer|writer|editor|marketer|contractor|freelancer|manager|analyst|intern|agency)s?\b"
     r"(?!\s+(?:job|role|position|internship|work|gig))|person\b)"
     r"|\b(?:someone|somebody|people)\s+(?:who|to|with|available|open)\b|\bjoin\s+(?:us|our)\b|\bopen\s+(?:roles|positions?)\b", re.IGNORECASE)
-# A phone number: nine or more digits and separators. Not a date or a range that opens with four digits and a dash
-# ("2026-11-03", "2009 - 2014"), not an IP address.
-_PHONE = (r"(?<![\w.-])(?!\d{4}\s*-\s*\d|\d{1,3}(?:\.\d{1,3}){3}(?!\d))"
+# Numbers that are no phone number. Each shape is kept narrow: a phone number taken for a date is stored with the comment.
+_MONTH, _DAY, _YEAR = r"(?:1[0-2]|0?[1-9])", r"(?:3[01]|[12]\d|0?[1-9])", r"(?:19|20)\d\d"
+_OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+_NOT_PHONE = "|".join((
+    _YEAR + r" ?- ?" + _MONTH + r"(?: ?- ?" + _DAY + r")?(?!\d|-\d)",             # 2026-11-03, 2026-11
+    _DAY + r"[.-]" + _DAY + r"[.-]" + _YEAR + r"(?!\d|[.-]\d| \d{3})",            # 03.11.2026, 11-03-2026
+    _YEAR + r" ?- ?" + _YEAR + r"(?!\d|-\d)",                                    # 2009 - 2014
+    r"[1-9]\d\d0 ?- ?[1-9]\d{2,3}0(?!\d|-\d| \d{3})",                           # 1200 - 1500
+    r"[1-9]\d0 ?- ?[1-9]\d{1,3}0 ?(?:[€$£]|(?:a|per|eur|usd|euros?|dollars?)\b)",  # 800 - 1200 a month
+    r"(?:[1-9]\d{0,2} )?000 ?- ?[1-9]\d{0,2} 000(?!\d|[ .-]\d)",                # 90 000 - 120 000
+    r"(?!\d\d(?:\.\d\d){3})" + _OCTET + r"(?:\." + _OCTET + r"){3}(?!\.?\d)",      # 192.168.100.200; 01.61.49.60.00 and 55.50.10.71 are phone numbers
+    r"97[89]-?(?:\d-?){9}\d(?!\d|-\d)",                                        # an ISBN of 13 digits
+))
+# A phone number: nine or more digits and separators, from the first digit of its group on ("Tel-555-010-0171" too).
+# A small number just before a date or a range ("COVID-19 2020 - 2021") doesn't make it one.
+_PHONE = (r"(?<!\w)(?<!\d[.-])(?!\(?(?:\d{1,2} )?(?:" + _NOT_PHONE + r"))"
           r"(?:\+\d|\(?\d)[\d ().-]{7,18}\d")
 # A way to reach the writer: an address, a phone number, a page of their work, "email in profile".
 _CONTACT = re.compile(r"[\w.+-]{1,64}@[\w-]{1,64}\.\w|" + _PHONE + r"|\b(?:in|on)\s+(?:my\s+)?(?:profile|bio)\b"

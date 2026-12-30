@@ -80,6 +80,14 @@ NOT_OFFERS = [
     "I lived there 2009 - 2014 and the trams ran all night.",
     "Rent there is 1200 - 1500 a month these days.",
     "Try 192.168.100.200 in the browser, the router answers there.",
+    "The router (192.168.100.200) answers there.",
+    "I lived there (2009 - 2014) and the trams ran all night.",
+    "The outage lasted 03.11.2026 - 05.11.2026 and nobody noticed.",
+    "Nobody noticed the outage of 03-11-2026.",
+    "Rent there is 800 - 1200 a month these days.",
+    "The old town had 90 000 - 120 000 visitors.",
+    "The book is ISBN-13 978-0-00-000000-2 and still in print.",
+    "The trams stopped for COVID-19 2020 - 2021 and came back.",
 ]
 OFFER = "SEEKING WORK | Location: 9 Invented Street, Exford | born 1988 | ada.quillon@example.org | +1 555 010 0100 | Ada Quillon"
 POST = "Acme Inc | Sales Development Representative | Lisbon | Apply: jobs@acme.example"
@@ -96,7 +104,9 @@ def test_a_post_or_reply_is_not_a_self_offer(text):
     assert not is_self_offer(text)
 
 
-@pytest.mark.parametrize("number", ["+1 555 010 0171", "(555) 010-0171", "555-010-0171", "555.010.0171", "+44 20 7946 0000", "5550100171"])
+@pytest.mark.parametrize("number", ["+1 555 010 0171", "(555) 010-0171", "555-010-0171", "555.010.0171", "+44 20 7946 0000", "5550100171",
+                                    "01.61.49.60.00", "55.50.10.71", "0161-496-0000", "Tel-555-010-0171", "Tel.0161 496 0000", "-555 010 0171",
+                                    "978-555-0171", "5501-0171", "1800-120 300", "Tel-01 61 49 60 00"])
 def test_a_phone_number_still_marks_a_self_offer(number):
     assert is_self_offer(f"SRE, ten years, can start on Monday. {number}")
 
