@@ -543,6 +543,21 @@ def same_site(a: str, b: str) -> bool:
     return bool(a) and strip(a) == strip(b)
 
 
+def resolve_dots(path: str) -> str:
+    """``path`` with its ``.`` and ``..`` segments resolved (RFC 3986, 5.2.4)."""
+    out: list[str] = []
+    segs = path.removeprefix("/").split("/")
+    for i, seg in enumerate(segs):
+        if seg not in (".", ".."):
+            out.append(seg)
+            continue
+        if seg == ".." and out:
+            out.pop()
+        if i == len(segs) - 1:  # "/a/b/.." is the folder "/a/"
+            out.append("")
+    return "/" + "/".join(out)
+
+
 def host_of(url: str) -> str:
     try:
         return (urlsplit(url).hostname or "").lower()
@@ -713,7 +728,9 @@ class Policy:
         if len(parts.query) > int(dl.get("max_query_len", 200)):
             return Refusal("derived_query_too_long", "query string over the limit")
         terms = [str(t).lower() for t in _as_list(dl.get("path_terms"))]
-        hay = (parts.path + " " + parts.query + " " + (anchor_text or "")).lower()
+        path = re.sub("%2e", ".", parts.path, flags=re.I)
+        path = resolve_dots(path) if "/." in path else parts.path  # the page asked for: "/speakers/../admin" is "/admin"
+        hay = (path + " " + parts.query + " " + (anchor_text or "")).lower()
         if terms and not any(t in hay for t in terms):
             return Refusal("derived_path_term", "link path/text matches none of the allowed terms")
         return None

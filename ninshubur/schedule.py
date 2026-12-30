@@ -123,6 +123,7 @@ def failed_text(name: str, state: dict) -> str | None:
 # finding (another content type, a redirect off the site, a bomb, a bad certificate) still quarantines the whole source.
 ONE_FEED_CODES = frozenset({"invalid_utf8", "body_too_large"})
 UNREAD_FEEDS = "unread_feeds"  # state: {address: {"code", "since"}} of the feeds left out for one of those
+DROPPED_EVENTS = "dropped_events"  # state: {uid: {"host", "code", "since", "start"}} of the coming events no longer asked
 
 
 def shown_feed(address: str) -> str:
@@ -413,6 +414,19 @@ def gone_addresses(state: dict) -> tuple[int, list[dict]]:
 
 
 MAX_GONE_LISTED = 3
+
+
+def dropped_text(state: dict, now: float) -> str | None:
+    """The line ``status`` prints for the coming events whose site is no longer asked, or None. ``health`` stays as it is while
+    the source's other sites answer (24 Dec 2026: one dead event site is no alarm)."""
+    found = state.get(DROPPED_EVENTS)
+    coming = [d for d in found.values() if d["start"] >= now] if isinstance(found, dict) else []
+    if not coming:
+        return None
+    coming.sort(key=lambda d: d["start"])
+    named = ", ".join(f"{d['host']} ({d['code'] or 'no code'})" for d in coming[:MAX_GONE_LISTED])
+    more = f" and {len(coming) - MAX_GONE_LISTED} more" if len(coming) > MAX_GONE_LISTED else ""
+    return f"{len(coming)} coming event{'' if len(coming) == 1 else 's'} no longer asked: {named}{more}"
 
 
 def gone_text(state: dict) -> str | None:
@@ -900,7 +914,8 @@ class Scheduler:
         state = uj(row["state"])
         extra_hosts: set[str] = set()
         if "events" in spec.needs:
-            state["events"] = self.events_for(spec)
+            # an event on a denied host takes no place in the run: it is refused, which says nothing about its site
+            state["events"] = [ev for ev in self.events_for(spec) if not self.policy.host_denied(host_of(ev["url"]))]
         if spec.dynamic_hosts:
             extra_hosts = {host_of(ev["url"]) for ev in state.get("events", []) if ev.get("url")}
         extra_hosts |= source_hosts(adapter, src)  # hosts the person wrote into this source's params (feed): the same one gate
@@ -960,6 +975,16 @@ class Scheduler:
             state[UNREAD_FEEDS] = {a: r for a, r in state[UNREAD_FEEDS].items() if a in addrs.planned}
             if not state[UNREAD_FEEDS]:
                 del state[UNREAD_FEEDS]
+        if hasattr(adapter, "dropped_events"):
+            known = state.get(DROPPED_EVENTS) or {}
+            state[DROPPED_EVENTS] = adapter.dropped_events(state, events, now)
+            for uid, d in state[DROPPED_EVENTS].items():
+                if uid not in known:
+                    self.ingestor.policy_log.write({"event": "event_dropped", "source": name, "uid": uid, "host": d["host"], "code": d["code"]})
+            if not state[DROPPED_EVENTS]:
+                del state[DROPPED_EVENTS]
+            elif not addrs.planned and not problems:
+                report.note = "nothing to ask: every event was read lately, is over or is no longer asked"
         self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
         addrs.flush()
         cur = self.ingestor.source(name)
@@ -996,6 +1021,7 @@ class Scheduler:
         ``dry_run`` parses but never ingests; parsed results go to ``collect``. ``addrs`` (a source's own run, not a lookup)
         takes each address's answer into its streaks. Returns whether an integrity finding ended the crawl."""
         name = src.name
+        resting = getattr(adapter, "resting", None) if addrs is not None else None
         integrity = False
         seen_keys = {p.key for p in queue}
         followed: dict[str, int] = {}  # derived links let through, per page they were found on
@@ -1005,6 +1031,8 @@ class Scheduler:
                 row = self.ingestor.source(name)
                 health = row["health"] if row else "ok"
                 if plan.derived_from:
+                    if resting and resting(state, plan, now):  # it failed run after run: left alone for a while
+                        continue
                     r = self.policy.allow_derived_link(plan.url, base_url=plan.derived_from, adapter=spec.name, anchor_text=plan.anchor_text,
                                                        already=followed.get(plan.derived_from, 0))
                     if r:
@@ -1558,7 +1586,8 @@ def status_summary(conn: sqlite3.Connection, now: float) -> dict:
                      health="unreadable", health_reason=unreadable_text(s["name"], bad[s["name"]]))
     by_health: dict[str, int] = {}
     for s in srcs:
-        s["gone"] = gone_text(uj(s.pop("state")))  # the adapter's own state stays out of the summary
+        state = uj(s.pop("state"))
+        s["gone"], s["dropped"] = gone_text(state), dropped_text(state, now)  # the adapter's own state stays out of the summary
         by_health[health_label(s)] = by_health.get(health_label(s), 0) + 1
     held = one(conn, "SELECT COUNT(*) AS n FROM items WHERE held=1")
     tainted = one(conn, "SELECT COUNT(*) AS n FROM items WHERE tainted=1")

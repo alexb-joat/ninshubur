@@ -16,6 +16,7 @@ import ipaddress
 import json
 import math
 import os
+import re
 import socket
 import sqlite3
 import string
@@ -41,13 +42,14 @@ from .logs import JsonlLog, now_iso
 from .pace import HOLD_MAX_S, NoTurn, SharedPace, pace_path, unreadable_remedy
 from .pageview import view_of
 from .parse.feedxml import declares_latin1
-from .policy import Policy, Refusal, check_url, host_of, same_site
+from .policy import Policy, Refusal, check_url, host_of, resolve_dots, same_site
 
 HARD_CAP = 8_000_000
 MAX_VALIDATOR = 1024  # characters of an ETag or Last-Modified kept and sent back
 ROBOTS_CAP = 512_000  # RFC 9309 2.5: the parsing limit MUST be at least 500 KiB; this is exactly that
 ROBOTS_MAX_HOPS = 5  # RFC 9309 2.3.1.2: follow at least five consecutive redirects
 ROBOTS_UNREACHABLE_TTL_S = 600
+OTHER_ANSWERS = frozenset(range(201, 300)) - {204, 205}  # to a robots.txt: 2xx with a body, though not a plain 200
 CRAWL_DELAY_MAX_S = 600.0  # a robots.txt Crawl-delay longer than this refuses the host's requests (robots_crawl_delay): it is not waited out
 REDIRECT_CODES = {301, 302, 303, 307, 308}
 HEADERS_AT = "ninshubur_headers_at"  # set on a response while someone watches: when its headers arrived
@@ -224,16 +226,16 @@ def redirect_target(base: str, location: str) -> str | None:
 
 
 class StopFileTransport(httpx.AsyncBaseTransport):
-    """Refuses every request while the global STOP file exists. It is the outermost transport, so it is asked right
+    """Refuses every request while the global STOP file (or any other it is given) exists. It is the outermost transport, so it is asked right
     before each request (robots.txt and redirect hops included), not once per run."""
 
-    def __init__(self, inner: httpx.AsyncBaseTransport, stop_file: Path):
+    def __init__(self, inner: httpx.AsyncBaseTransport, *stop_files: Path):
         self.inner = inner
-        self.stop_file = stop_file
+        self.stop_files = stop_files
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        if self.stop_file.exists():
-            raise FetchStopped(f"{self.stop_file.name} exists: all fetching is stopped (`ninshubur resume` starts it again)",
+        if any(p.exists() for p in self.stop_files):
+            raise FetchStopped(f"{self.stop_files[0].name} exists: all fetching is stopped (`ninshubur resume` starts it again)",
                                request=request)
         return await self.inner.handle_async_request(request)
 
@@ -477,26 +479,77 @@ def _robots_lines(body: str) -> list[str]:
     return body.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").split("\n")
 
 
-def robots_groups(body: str) -> list[RobotsGroup]:
+def _typos(word: str) -> set[str]:
+    """``word`` with one letter missing, doubled or added, wrong, or swapped with its neighbour."""
+    cuts = [(word[:i], word[i:]) for i in range(len(word) + 1)]
+    letters = string.ascii_lowercase
+    return ({a + b[1:] for a, b in cuts if b} | {a + b[1] + b[0] + b[2:] for a, b in cuts if len(b) > 1}
+            | {a + c + b[1:] for a, b in cuts if b for c in letters} | {a + c + b for a, b in cuts for c in letters})
+
+
+# Every spelling of a key that is taken for it when the slips are put right. ``allow`` has none: a doubt never allows.
+_SLIPS = {typo: key for key in ("disallow", "useragent", "crawldelay") for typo in _typos(key)} | {
+    "dissalow": "disallow", "disallowed": "disallow", "allow": "allow"}
+_SLIP_KEYS = tuple(re.compile(rf"\s*({words})([\s:=：]*)(.*)", re.S)
+                   for words in (r"[^\s:=：/*]+", r"[^\s:=：/*]+\s+[^\s:=：/*]+"))
+
+
+def _robots_field(raw: str, slips: bool) -> tuple[str, str] | None:
+    """One line's key (lower case, without ``-``, ``_`` and spaces) and value, or None for a line that has none. With
+    ``slips``, a line that is no rule as written is read with its slip put right: a missing colon (``Disallow /private``;
+    the value is then the first word, which covers every path the whole would) and a misspelt key (``_SLIPS``)."""
+    line = raw.split("#", 1)[0]
+    key, sep, value = line.partition(":")
+    key = key.strip().lower().replace("-", "").replace("_", "").replace(" ", "")
+    if slips and not (sep and key in ("useragent", "allow", "disallow", "crawldelay")):
+        for pattern in _SLIP_KEYS:
+            m = pattern.match(line)
+            name = _SLIPS.get("".join(c for c in m[1].lower() if c.isalpha())) if m and len(m[1]) < 40 else None
+            if name:
+                rest = m[3].strip()
+                whole = name == "crawldelay" or not rest or any(c in m[2] for c in ":=：")
+                return name, rest if whole else rest.split()[0]
+    return (key, value.strip()) if sep else None
+
+
+_DELAY_RE = re.compile(r"(\d*[.,]?\d+|\d+)[.,]?\s*(?:(?:-|to)\s*(\d*[.,]?\d+))?\s*([a-z]*)", re.I | re.A)
+
+
+def _loose_delay(value: str) -> float | None:
+    """The seconds a Crawl-delay means that is no plain number, or None. A comma is the decimal mark (``1,5``) unless it
+    can only part thousands (``1,000``), of a range the longer end counts, and a unit in minutes, hours, days or milliseconds is
+    turned into seconds; any other word after the number is taken for seconds."""
+    m = _DELAY_RE.match(value.strip("\"'= \t")[:80])
+    if m is None:
+        return None
+    ends = [float(x.replace(",", "") if re.fullmatch(r"[1-9]\d{0,2},\d{3}", x) else x.replace(",", ".")) for x in m.group(1, 2) if x]
+    unit = m[3].lower()
+    if unit.startswith(("ms", "milli")):
+        return max(ends) / 1000
+    day = unit == "d" or unit.startswith("day")
+    return max(ends) * (86400 if day else 3600 if unit.startswith("h") else 60 if unit == "m" or unit.startswith("min") else 1)
+
+
+def robots_groups(body: str, *, slips: bool = False) -> list[RobotsGroup]:
     """The groups of a robots.txt (RFC 9309 2.2.1). A group is one or more ``User-agent`` lines and the rules after them;
     blank lines and unknown lines do not end it, the next ``User-agent`` line after a rule does. Rules before any
     ``User-agent`` line belong to no group. Keys are read in any case and with or without ``-``, ``_`` or a space
     (``Useragent``, ``User agent``), as Google's parser reads them; a Crawl-delay that is not a finite number of seconds
-    of 0 or more is ignored. Parsed once per body: the same robots.txt is asked about every URL of its host."""
-    return list(_parsed_groups(body))
+    of 0 or more is ignored. ``slips``: with the slips of ``_robots_field`` put right. Parsed once per body: the same
+    robots.txt is asked about every URL of its host."""
+    return list(_parsed_groups(body, slips))
 
 
 @functools.lru_cache(maxsize=32)
-def _parsed_groups(body: str) -> tuple[RobotsGroup, ...]:
+def _parsed_groups(body: str, slips: bool) -> tuple[RobotsGroup, ...]:
     groups: list[RobotsGroup] = []
     cur: RobotsGroup | None = None
     in_names = False
     for raw in _robots_lines(body):
-        key, sep, value = raw.split("#", 1)[0].partition(":")
-        if not sep:
+        found = _robots_field(raw, slips)
+        if found is None:
             continue
-        key = key.strip().lower().replace("-", "").replace("_", "").replace(" ", "")
-        value = value.strip()
+        key, value = found
         if key == "useragent":
             if not in_names or cur is None:
                 cur = RobotsGroup()
@@ -513,8 +566,8 @@ def _parsed_groups(body: str) -> tuple[RobotsGroup, ...]:
             try:
                 d = float(value)
             except ValueError:
-                continue
-            if math.isfinite(d) and d >= 0 and (cur.delay is None or d > cur.delay):
+                d = _loose_delay(value) if slips else None
+            if d is not None and math.isfinite(d) and d >= 0 and (cur.delay is None or d > cur.delay):
                 cur.delay = d
     return tuple(groups)
 
@@ -606,24 +659,53 @@ def _robots_verdict(rules: list[tuple[bool, str]], path: str) -> bool:
     return True
 
 
+def asked_path(url: str) -> str | None:
+    """The path and query the server is sent for ``url``, or None when no request can be made of it. httpx builds the
+    request, so httpx is asked: it resolves ``.`` and ``..`` segments, and keeps a ``?`` with nothing behind it."""
+    try:
+        return httpx.URL(url).raw_path.decode("ascii")
+    except (httpx.InvalidURL, UnicodeError):
+        return None
+
+
+def _robots_readings(asked: str) -> list[str]:
+    """The ways a server may read the path it is sent, in ``robots_encode``'s form: as written; decoded once more (``%2F``);
+    and of each, the path as many servers resolve it, with ``\\`` as ``/``, doubled slashes as one and the dot segments that
+    were encoded (``%2e%2e``) gone. The query is no path: nothing in it is resolved."""
+    path, mark, query = asked.partition("?")
+    path, query = robots_encode(path), robots_encode(mark + query)
+    out: list[str] = []
+    for p, q in ((path, query), (robots_encode(unquote(path)), robots_encode(unquote(query)))):
+        out.append(p + q)
+        p = p.replace("%5C", "/")
+        if "//" in p or "/." in p:
+            out += [_one_slash(resolve_dots(p)) + q, resolve_dots(_one_slash(p)) + q]
+        else:
+            out.append(p + q)
+    return list(dict.fromkeys(out))
+
+
+def _one_slash(path: str) -> str:
+    return re.sub("//+", "/", path)
+
+
 def robots_allows(rules: list[tuple[bool, str]], url: str) -> bool:
-    """Whether ``rules`` allow ``url`` (RFC 9309 2.2.2): its path and query, compared in ``robots_encode``'s form; the
-    longest matching rule decides and ``allow`` wins a tie; no matching rule allows. A URL that carries an encoded
-    reserved character (``%2F``) is also read with it decoded, as many servers do, and must be allowed both ways."""
-    parts = urlsplit(url)
-    path = robots_encode((parts.path or "/") + (f"?{parts.query}" if parts.query else ""))
-    allowed = _robots_verdict(rules, path)
-    if allowed and "%" in path:
-        plain = robots_encode(unquote(path))
-        if plain != path:
-            allowed = _robots_verdict(rules, plain)
-    return allowed
+    """Whether ``rules`` allow ``url`` (RFC 9309 2.2.2): the path and query that are sent for it (``asked_path``), compared
+    in ``robots_encode``'s form; the longest matching rule decides and ``allow`` wins a tie; no matching rule allows. It
+    must be allowed in every way a server may read it (``_robots_readings``)."""
+    asked = asked_path(url)
+    return asked is not None and all(_robots_verdict(rules, path) for path in _robots_readings(asked))
 
 
 @functools.lru_cache(maxsize=32)
-def _named_rules_once(body: str, token: str) -> tuple[str, ...] | None:
-    named = RobotsCache.named_rules(body, token)
+def _named_rules_once(body: str, token: str, slips: bool) -> tuple[str, ...] | None:
+    named = RobotsCache.named_rules(body, token, slips=slips)
     return None if named is None else tuple(named)
+
+
+@functools.lru_cache(maxsize=32)
+def _has_slips(body: str) -> bool:
+    return _parsed_groups(body, True) != _parsed_groups(body, False)
 
 
 class RobotsCache:
@@ -641,8 +723,11 @@ class RobotsCache:
             "SELECT body, fetched_at, status, crawl_delay FROM robots WHERE host=?", (host,)).fetchone()
         if r is None:
             return None
+        if r["status"] in OTHER_ANSWERS and not r["body"]:  # an older version kept no rules of such an answer: read it again
+            return None
         ttl = min(self.ttl, ROBOTS_UNREACHABLE_TTL_S) if self.unreachable(r["status"]) else self.ttl
-        return dict(r) if r["fetched_at"] > self.now() - ttl else None
+        # Rules from a time still to come were read while the clock was ahead: they would be kept past their day.
+        return dict(r) if 0 <= self.now() - r["fetched_at"] < ttl else None
 
     @staticmethod
     def unreachable(status: int | None) -> bool:
@@ -661,7 +746,7 @@ class RobotsCache:
                           (host, body, self.now(), status, crawl_delay))
 
     @staticmethod
-    def named_rules(body: str, token: str) -> list[str] | None:
+    def named_rules(body: str, token: str, *, slips: bool = False) -> list[str] | None:
         """The rule lines of every group in ``body`` that names ``token``, or None when no group does. Read wider than the
         standard parser reads it, because a doubt is a refusal: a ``User-agent`` line names us when its name holds the
         token or is part of it, in any case, so ``Ninshubur/0.3.1``, ``NinshuburBot`` and ``ninshubur*`` all count; and
@@ -671,20 +756,21 @@ class RobotsCache:
         rules: list[str] = []
         found = named = in_names = False
         for raw in _robots_lines(body):
-            key, sep, value = raw.split("#", 1)[0].partition(":")
-            if not sep:
+            line = _robots_field(raw, slips)
+            if line is None:
                 continue
-            if key.strip().lower().replace("-", "").replace("_", "").replace(" ", "") == "useragent":
+            key, value = line
+            if key == "useragent":
                 if not in_names:
                     named = False  # a new group starts with its first User-agent line
                 in_names = True
-                ua = unquote(value.strip()).lower()
+                ua = unquote(value).lower()
                 if ua and ua != "*" and (me in ua or ua in me):
                     named = found = True
             else:
                 in_names = False
                 if named:
-                    rules.append(f"{key.strip()}:{value}")
+                    rules.append(f"{key}:{value}")
         return rules if found else None
 
     @staticmethod
@@ -692,20 +778,31 @@ class RobotsCache:
         """Whether any group in ``body`` names ``token`` (``named_rules`` says what counts as naming). A body that
         cannot be read answers True, so whoever asks refuses."""
         try:
-            return RobotsCache.named_rules(body, token) is not None
+            return any(RobotsCache.named_rules(body, token, slips=slips) is not None for slips in (False, True))
         except Exception:  # noqa: BLE001 - any doubt about the file is a refusal
             return True
 
     @staticmethod
     def evaluate(body: str, status: int | None, url: str) -> tuple[bool, float | None]:
         """robots.txt's answer for ``url``: (allowed, crawl delay). Rules are read for the product token ``Ninshubur``,
-        then ``*``, and matched as RFC 9309 2.2.2 says (``robots_allows``)."""
+        then ``*``, and matched as RFC 9309 2.2.2 says (``robots_allows``). A file with slips (``_robots_field``) is read
+        as written and with them put right: both must allow, and the longer delay counts, so a guess never adds a request."""
         if RobotsCache.unreachable(status) or status in (401, 403):
             return False, None  # unreadable, or the whole host is off limits to robots
         if status >= 400 or not body.strip():
             return True, None
+        allowed, delay = RobotsCache._read(body, url, slips=False)
+        if _has_slips(body):
+            also, longer = RobotsCache._read(body, url, slips=True)
+            allowed = allowed and also
+            delay = delay if longer is None else max(longer, delay or 0.0)
+        return allowed, delay
+
+    @staticmethod
+    def _read(body: str, url: str, *, slips: bool) -> tuple[bool, float | None]:
+        """One reading of a robots.txt for ``evaluate``."""
         token = ROBOTS_TOKEN  # never read from the User-Agent: robots.txt rules for Ninshubur always apply
-        groups = robots_groups(body)
+        groups = robots_groups(body, slips=slips)
         me = token.lower()
         star = [g for g in groups if "*" in g.agents]
         mine = [g for g in groups if me in g.agents]  # the product token exactly (RFC 9309 2.2.1)
@@ -716,7 +813,7 @@ class RobotsCache:
         # Only a group named exactly ``Ninshubur`` replaces the ``*`` groups. ``named_rules`` reads every other way
         # of naming us (``Ninshubur/0.3.1``, ``NinshuburBot``, part of the name); those rules are read again here and
         # can only refuse or slow down.
-        named = _named_rules_once(body, token)
+        named = _named_rules_once(body, token, slips)
         if named is not None:
             own = robots_groups("\n".join([f"User-agent: {token}", *named]))
             allowed = allowed and robots_allows([r for g in own for r in g.rules], url)
@@ -832,7 +929,7 @@ class Fetcher:
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
                  now: Callable[[], float] = time.time,
                  resolve: Callable[[str], list[str]] | None = None,
-                 stop_file: Path | None = None, look: bool = False):
+                 stop_file: Path | None = None, also_stop: Path | None = None, look: bool = False):
         # ``look``: one on-demand fetch for the Crawler screen (look.py). No conditional request, so a page always comes
         # back; robots.txt honoured but its answer kept in memory; nothing written to the database; one fetch-log line
         # marked ``"look": true``, which is how the look's bytes and its rate limit are counted.
@@ -863,13 +960,14 @@ class Fetcher:
         # The global STOP file sits in the data folder. The explorer's fetchers are made with the explorer's own folder
         # as ``home``, so they pass ``stop_file`` to point at the same file.
         self.stop_file = Path(stop_file) if stop_file else Path(home) / "STOP"
+        self.stop_files = (self.stop_file, *([Path(also_stop)] if also_stop else []))  # ``explore reach``: the explorer's own too
         # The STOP file's folder is the data folder for the crawler and the explorer alike, so both book from one clock.
         shared = SharedPace(pace_path(self.stop_file.parent), now,
                             on_error=lambda e: self.policy_log.write({"event": "pace_shared_unavailable", "error": e}))
         self.gate = HostGate(min(float(cfg.get("scheduler", "per_host_rps", default=1.0)),
                                  float(policy.get("fetch", "per_host_rps_max", default=1.0))), sleep, now, shared)
         self._client = httpx.AsyncClient(
-            transport=StopFileTransport(PinnedTransport(inner, self._pinned), self.stop_file), follow_redirects=False, trust_env=False, verify=True,
+            transport=StopFileTransport(PinnedTransport(inner, self._pinned), *self.stop_files), follow_redirects=False, trust_env=False, verify=True,
             timeout=httpx.Timeout(30.0, connect=10.0), headers={"User-Agent": cfg.user_agent, "Accept-Encoding": "gzip"},
             # A jar that accepts no domain: a Set-Cookie is neither kept nor sent back, to that site or any other.
             cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
@@ -882,7 +980,7 @@ class Fetcher:
 
     @property
     def stopped(self) -> bool:
-        return self.stop_file.exists()
+        return any(p.exists() for p in self.stop_files)
 
     # -- public ---------------------------------------------------------------------------------
     def bytes_today(self) -> float:
@@ -945,6 +1043,8 @@ class Fetcher:
             return self.refuse(plan, src.name, Refusal("body_on_get", "GET requests carry no body"))
         if spec.needs_key_env is None and any(k.lower() in ("authorization", "x-api-key", "cookie") for k, _ in plan.headers):
             return self.refuse(plan, src.name, Refusal("credential_header", "credentials only for licensed APIs (H5)"))
+        if asked_path(plan.url) is None:
+            return self.refuse(plan, src.name, Refusal("url_unparseable", f"no request can be made of {plan.url[:120]}"))
         host = host_of(plan.url)
         if self.daily_bytes and self.bytes_today() >= self.daily_bytes:
             return self.refuse(plan, src.name, Refusal("byte_budget", "daily byte budget exhausted"))
@@ -986,7 +1086,7 @@ class Fetcher:
                 headers["If-Modified-Since"] = last_modified
                 conditional = True
 
-        url = plan.url
+        url, method, content = plan.url, plan.method, plan.body
         hops = 0
         cookie_asked = False  # whether any redirect of this chain set one
         expected = plan.expected_content_type or src.expected_content_type or spec.expected_content_type
@@ -996,7 +1096,7 @@ class Fetcher:
         followed: tuple[str, int] | None = None  # a redirect just followed: its line is written when the next request goes out
         while True:
             if HUB.on:
-                HUB.emit("request", source=src.name, url=shown, verdict="sent", method=plan.method, conditional=conditional,
+                HUB.emit("request", source=src.name, url=shown, verdict="sent", method=method, conditional=conditional,
                          hop=hops)
             t_req = self.now()
             t_sent = t_req
@@ -1007,7 +1107,7 @@ class Fetcher:
                     if followed:
                         self._log_request("redirect", src.name, *followed)
                         followed = None
-                    resp, body, raw_bytes, err = await self._request(plan.method, url, headers, plan.body, max_bytes,
+                    resp, body, raw_bytes, err = await self._request(method, url, headers, content, max_bytes,
                                                                      expected=expected, into=result)
                     # kept before the turn is given up, so a run that waits for it reads the wait first
                     if resp is not None and resp.status_code in (429, 503):
@@ -1021,8 +1121,8 @@ class Fetcher:
                 result.error = self.refuse(plan, src.name, self._held_refusal(e.host)).error
                 break
             # network/TLS errors; InvalidURL is no HTTPError: httpx raises it for a Location it can parse but not
-            # build a request from (mailto:, an app link), and a header must never end the caller's run
-            except (httpx.HTTPError, httpx.InvalidURL, OSError) as e:
+            # build a request from (mailto:, an app link), UnicodeError for a host that is no name (xn--), and a header must never end the caller's run
+            except (httpx.HTTPError, httpx.InvalidURL, UnicodeError, OSError) as e:
                 result.error = type(e).__name__
                 result.error_detail = root_cause(e)
                 if HUB.on:
@@ -1095,9 +1195,16 @@ class Fetcher:
                                            **({"look": True} if self.look else {})})
                     result.error = "refused:redirect_limit"
                     break
+                if resp.status_code == 303 and method != "GET":  # "see other": a GET, and nothing is posted twice (RFC 9110 15.4.4)
+                    method, content = "GET", None
+                    headers = {k: v for k, v in headers.items() if not k.lower().startswith("content-")}
+                    if method not in {m.upper() for m in spec.methods}:
+                        result.error = self.refuse(plan, src.name, Refusal("method_not_allowed", "a 303 asks for a GET, which this adapter "
+                                                                                                 "may not send")).error
+                        break
                 if host_of(target) != host:  # www. <-> apex twin: re-check the gate for the twin, then continue there
                     twin = host_of(target)
-                    r2 = self.policy.allow_fetch(target, spec_hosts=set(spec.hosts) | {twin}, method=plan.method, allowed_methods=spec.methods,
+                    r2 = self.policy.allow_fetch(target, spec_hosts=set(spec.hosts) | {twin}, method=method, allowed_methods=spec.methods,
                                                  source_health=health, review_due_at=review_due_at, now=now, extra_hosts=extra_hosts)
                     if r2 or self.policy.host_denied(twin) or (self.refuse_private and self._private_address(twin)):
                         result.findings.append(detectors.Finding("integrity", "off_host_redirect", twin))
@@ -1211,7 +1318,8 @@ class Fetcher:
                       expected: str | None = None, truncate: bool = False, into: Fetched | None = None):
         req = self._client.build_request(method, url, headers=headers, content=body)
         resp = await self._client.send(req, stream=True)
-        if resp.status_code in (429, 503) and resp.headers.get("retry-after"):  # now: a body that breaks off would lose the wait
+        # Now: a body that breaks off would lose the wait. On a redirect it is the wait before the next hop (RFC 9110 10.2.3).
+        if (resp.status_code in (429, 503) or resp.status_code in REDIRECT_CODES) and resp.headers.get("retry-after"):
             self.gate.note_retry_after(host_of(url), retry_after_s(resp.headers["retry-after"], self.now()))
         if HUB.on:  # the headers are in, the body not yet: the screen shows waiting and receiving apart
             resp.extensions[HEADERS_AT] = self.now()
@@ -1306,13 +1414,13 @@ class Fetcher:
                 "robots_disallow", f"robots.txt on {host} answers {robots_status}, read as the whole host off limits; "
                 f"if you have read the host's terms, record `robots_reviewed_status: {robots_status}` in the trust "
                 f"block of source {src.name}"), crawl_delay, None
-        path = urlsplit(url).path
+        path = (asked_path(url) or "").split("?", 1)[0]  # the path that would be asked, not a detour the link was written with
         why = f"robots.txt on {host} disallows {path}"
         if not followed and self.path_exception_possible(host, robots_status, spec):  # never for a link found on a page
             # The site's robots.txt (a real 200 answer) disallows this path for every crawler, and names no rule for
             # Ninshubur: the one case a person's reviewed exception can cover. Condition 5 (review not overdue, health ok)
             # was checked by ``fetch`` before any robots.txt was asked.
-            prefix = reviewed_prefix(path, src.robots_reviewed_paths)
+            prefix = reviewed_prefix(urlsplit(url).path, src.robots_reviewed_paths)  # as written: dots are covered by nothing
             if prefix:
                 self._log_robots_path_exception(src, host, prefix)
                 return None, crawl_delay, (f"robots.txt disallows {path} for every crawler; let through by the reviewed "
@@ -1360,6 +1468,8 @@ class Fetcher:
         - A cookie gate (redirects until a cookie comes back) is such a sixth hop: no cookie is kept, the rules are never
           seen, so the host is left alone.
         - Size: the first 500 KiB are parsed, cut at the last full line (2.5); more is never read.
+        - Another 2xx answer than 200 is a file too, and its rules are followed. A 202 without any (a waiting page) and a 206
+          (a part of the file, though all was asked for) are unreachable; 204 and 205 have no body, so no rules.
         - A bomb, a corrupt or unrequested encoding, or a deadline overrun: unreachable, never "no rules"."""
         url = f"https://{host}/robots.txt"
         cookie_asked = False
@@ -1367,7 +1477,7 @@ class Fetcher:
             try:
                 async with self.gate.slot(host_of(url), spec.min_delay_s, None):
                     resp, raw, _, finding = await self._request("GET", url, {}, None, ROBOTS_CAP, truncate=True)
-            except (httpx.HTTPError, httpx.InvalidURL, OSError) as e:
+            except (httpx.HTTPError, httpx.InvalidURL, UnicodeError, OSError) as e:
                 if not isinstance(e, FetchStopped):  # stopped: nothing was sent
                     self._log_request("robots", source, url, None, type(e).__name__)
                 return "", None
@@ -1384,7 +1494,9 @@ class Fetcher:
                 cookie_asked = cookie_asked or "set-cookie" in resp.headers
                 url = target
                 continue
-            if resp.status_code != 200:
+            if resp.status_code == 206:
+                return "", None
+            if resp.status_code != 200 and resp.status_code not in OTHER_ANSWERS:
                 return "", resp.status_code
             if finding is not None:
                 return "", None
@@ -1400,7 +1512,11 @@ class Fetcher:
                 if cut < 0:  # 500 KiB with no line break: no full rule to read, and "" would mean "no rules"
                     return "", None
                 text = text[:cut + 1]
-            return text, 200
+            if resp.status_code != 200:
+                if resp.status_code != 203 and not robots_groups(text, slips=True):  # 203: the file, passed on by a proxy
+                    return "", None
+                text = text or "\n"  # "" is what an older version stored for a file it did not read (``RobotsCache.cached``)
+            return text, resp.status_code
         self.policy_log.write({"event": "robots_redirect_refused", "host": host, "target_host": host_of(url),
                                "reason": f"more than {ROBOTS_MAX_HOPS} redirects"
                                          f"{' after setting a cookie, and none is sent back' if cookie_asked else ''}"

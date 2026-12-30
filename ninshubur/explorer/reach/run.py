@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config
+from ...control import read_stop
 from ...fetch import STOPPED
 from ...policy import Policy
 from ...profiles import Profile
@@ -61,8 +62,9 @@ def _sent(f) -> int:
 NOT_ASKED = ("refused:byte_budget", "refused:circuit_open")
 
 
-def _note_stop(report: ReachReport) -> None:
-    note = "all fetching is stopped (`ninshubur resume` starts it again); nothing more was asked"
+def _note_stop(ctx: Ctx, report: ReachReport) -> None:
+    note = ("all fetching is stopped (`ninshubur resume` starts it again); nothing more was asked" if read_stop(ctx.home) else
+            "the explorer is stopped (`ninshubur explore resume` starts it again); nothing more was asked")
     if note not in report.notes:
         report.notes.append(note)
 
@@ -118,7 +120,7 @@ async def run_boards(ctx: Ctx, conn: sqlite3.Connection | None, report: ReachRep
             f = await fetcher.fetch(boards.probe_plan(t), boards.probe_source(ctx.cfg, t.platform), spec)
             report.requests += _sent(f)
             if f.error == STOPPED:
-                _note_stop(report)
+                _note_stop(ctx, report)
                 break
             status, why = boards.judge(t.platform, f, ctx.now())
             cid = conn.execute("SELECT id FROM explorer_candidates WHERE url=?", (url,)).fetchone()["id"]
@@ -155,7 +157,7 @@ async def run_search(ctx: Ctx, conn: sqlite3.Connection | None, report: ReachRep
             f = await fetcher.fetch(q.plan, src, spec)
             report.requests += _sent(f)
             if f.error == STOPPED:
-                _note_stop(report)
+                _note_stop(ctx, report)
                 break
             if f.status == 304:
                 _merge(report, api, Added())
