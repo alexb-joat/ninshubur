@@ -412,7 +412,7 @@ def run(port: int | None = None) -> int:
         print(f"cannot listen on 127.0.0.1:{want}: {e.strerror or e}. Pick another with `ninshubur serve --port N` or the config key serve.port "
               "(8787 to 8789 belong to Trioditis and Lunete).", file=sys.stderr)
         return 2
-    print(f"Ninshubur page: http://127.0.0.1:{site.port}/   (this machine only; data folder {home}; Ctrl+C stops it)")
+    print(f"Ninshubur page: http://127.0.0.1:{site.port}/   (this machine only; data folder {home}; Ctrl+C stops it)", flush=True)
     try:
         site.serve_forever()
     except KeyboardInterrupt:

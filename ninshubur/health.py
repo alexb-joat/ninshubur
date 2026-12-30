@@ -414,6 +414,7 @@ def _source_suspect(home: Path, now: float, excused: list[tuple[float, float]], 
                                 FROM sources s WHERE s.enabled=1 AND s.health='suspect'
                                   AND EXISTS (SELECT 1 FROM admissions a WHERE a.source = s.name) ORDER BY s.name""",
                              (cutpage.STATE,)).fetchall()
+        planted = {r[0] for r in conn.execute("SELECT source FROM admissions WHERE how='demo'")}  # only `demo` writes this
     finally:
         conn.close()
     person, cut = [], []
@@ -429,6 +430,10 @@ def _source_suspect(home: Path, now: float, excused: list[tuple[float, float]], 
             since = 0.0
         if r["held"] or now - since > 86400:
             cut.append((r["name"], r["held"], since))
+    if person == ["fernhill-jobs"] and "fernhill-jobs" in planted:
+        return Reason("source_suspect", "Nothing is wrong: the demo planted hidden instructions in a fernhill-jobs posting, so what "
+                                        "that source brings is held back. To watch it being caught: Crawler > Look now on "
+                                        "fernhill-jobs.", now, "degraded")
     if person:
         many = len(person) > 1
         return Reason("source_suspect", f"{len(person)} source{'s are' if many else ' is'} suspect, so what "
