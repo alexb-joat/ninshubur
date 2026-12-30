@@ -507,31 +507,36 @@ def _same_showing(new: dict, held: dict) -> bool:
     return moment == other
 
 
-# A word as ``forget_orders.Person`` ends one (a hyphen or an apostrophe joins two), and what may stand between two words of a name.
-_WORD = re.compile(r"[\w\u0300-\u036f]+(?:[-'’][\w\u0300-\u036f]+)*")
-_BETWEEN_NAMES = re.compile(r"\.?\s+")
-_NAME_WORDS = 8
+# The longest name looked for inside a text, in words as ``person_norm`` counts them ("Anne-Marie" is two).
+NAME_WORDS = 20
+
+
+def _words(text: str) -> list[tuple[int, int]]:
+    """Where the words of ``text`` begin and end. ``person_norm`` itself says of each character whether it parts two words, so a name is
+    cut here as it was when it went on the list; a combining mark belongs to its word."""
+    out, start = [], None
+    for i, ch in enumerate(text):
+        if ch.isalnum() or person_norm(ch):
+            start = i if start is None else start
+        elif start is not None:
+            out.append((start, i))
+            start = None
+    return out if start is None else [*out, (start, len(text))]
 
 
 def without_forgotten(fg: Forgotten, value):
     """``value`` of an order's field, with every forgotten person's name inside a longer text replaced as ``forget person`` replaced it
-    in the rows (``forget_orders.Person``), so a page read again brings no name back. The list holds hashes only, so each run of
-    2 to ``_NAME_WORDS`` words of the text is looked up, the longest first. One word alone is no name here, as in ``Inbox._forgotten``."""
+    in the rows (``forget_orders.Person``), so a page read again brings no name back. The list holds hashes only, so each run of up to
+    ``NAME_WORDS`` words is looked up, the longest first, whatever stands between them: "Jane. Roe" is taken for the name too, as a
+    word too many gone is better than a name come back. One word alone is no name here, as in ``Inbox._forgotten``."""
     if isinstance(value, list):
         return [without_forgotten(fg, v) for v in value]
     if not isinstance(value, str) or not fg.any():
         return value
-    words = list(_WORD.finditer(value))
-    joined = [_BETWEEN_NAMES.fullmatch(value, a.end(), b.start()) is not None for a, b in zip(words, words[1:], strict=False)]
-    runs: dict[str, None] = {}
-    for i, first in enumerate(words):
-        for k in range(i + 1, min(i + _NAME_WORDS, len(words))):
-            if not joined[k - 1]:
-                break
-            runs[value[first.start():words[k].end()]] = None
-    for name in sorted(runs, key=len, reverse=True):
-        if fg.has_person(name):
-            value = Person(name, [name]).scrub(value)
+    words = _words(value)
+    runs = {value[a:b] for i, (a, _) in enumerate(words) for _, b in words[i:i + NAME_WORDS]}
+    for name in sorted(fg.persons_of(runs), key=lambda n: (-len(n), n)):
+        value = Person(name, [name]).scrub(value)
     return value
 
 
