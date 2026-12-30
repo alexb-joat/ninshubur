@@ -1119,8 +1119,8 @@ class Fetcher:
                 result.error = self.refuse(plan, src.name, self._held_refusal(e.host)).error
                 break
             # network/TLS errors; InvalidURL is no HTTPError: httpx raises it for a Location it can parse but not
-            # build a request from (mailto:, an app link), and a header must never end the caller's run
-            except (httpx.HTTPError, httpx.InvalidURL, OSError) as e:
+            # build a request from (mailto:, an app link), UnicodeError for a host that is no name (xn--), and a header must never end the caller's run
+            except (httpx.HTTPError, httpx.InvalidURL, UnicodeError, OSError) as e:
                 result.error = type(e).__name__
                 result.error_detail = root_cause(e)
                 if HUB.on:
@@ -1467,7 +1467,7 @@ class Fetcher:
             try:
                 async with self.gate.slot(host_of(url), spec.min_delay_s, None):
                     resp, raw, _, finding = await self._request("GET", url, {}, None, ROBOTS_CAP, truncate=True)
-            except (httpx.HTTPError, httpx.InvalidURL, OSError) as e:
+            except (httpx.HTTPError, httpx.InvalidURL, UnicodeError, OSError) as e:
                 if not isinstance(e, FetchStopped):  # stopped: nothing was sent
                     self._log_request("robots", source, url, None, type(e).__name__)
                 return "", None
