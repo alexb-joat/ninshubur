@@ -111,6 +111,22 @@ def test_a_phone_number_still_marks_a_self_offer(number):
     assert is_self_offer(f"SRE, ten years, can start on Monday. {number}")
 
 
+@pytest.mark.parametrize("words", ["we do ", "we build ", "agency ", "I applied "])
+def test_repeated_pitch_words_are_judged_quickly(words):
+    """The filter sees a comment before it is cut to 4,000 characters. 20,000 of these took 0.6 to 1.4 s."""
+    text = "ada@example.org " + words * (20000 // len(words))
+    took = []
+    for _ in range(3):
+        start = time.process_time()
+        is_self_offer(text)
+        took.append(time.process_time() - start)
+    assert min(took) < 0.3
+
+
+def test_pitch_words_far_apart_still_mark_a_self_offer():
+    assert is_self_offer("We build small sites. " + "Trams run here all night. " * 60 + "All of it for startups. ada@example.org")
+
+
 def test_a_long_run_of_dashes_is_judged_quickly():
     """4,000 characters is the most a stored comment holds. This run took over 200 ms, so a page of 200 such comments took 43 s."""
     took = []

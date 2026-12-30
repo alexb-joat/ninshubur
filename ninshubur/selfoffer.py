@@ -131,26 +131,42 @@ _PITCH = re.compile("|".join((
     r"\bif\s+(?:you|any(?:one|body))\s+(?:needs?|have|has)\s+(?:a\s+hand|help|an?\s+|(?:contract|freelance)\b)",
     r"^need\b[^.!?]{0,60}\?\s*(?:I|we)\b", r"\bcontact\s+me\s+for\s+any\b",
     r"\b(?:unemployed|laid\s+off|let\s+go|between\s+jobs)\b",
-    r"\bI(?:['’]ve|\s+have)?\s+(?:just\s+)?applied\b[^|]*\b(?:my\s+)?(?:name|phone|number)\b",
-    r"\b(?:agency|consultancy|studio|dev\s+shop)\b[^|]*\bwe\s+(?:do|build|make|design)\b",
-    r"\bwe\s+(?:do|build|make|design|help)\b[^|]*\b(?:for\s+(?:startups|clients)|if\s+you\s+have\s+a\s+project)\b",
 )), re.IGNORECASE)
+# The same, in two parts with any distance between them, but no "|". Apart, so that a long comment is read once and not once per word.
+_FAR = tuple((re.compile(a, re.IGNORECASE), re.compile(b, re.IGNORECASE)) for a, b in (
+    (r"\bI(?:['’]ve|\s+have)?\s+(?:just\s+)?applied\b", r"\b(?:name|phone|number)\b"),
+    (r"\b(?:agency|consultancy|studio|dev\s+shop)\b", r"\bwe\s+(?:do|build|make|design)\b"),
+    (r"\bwe\s+(?:do|build|make|design|help)\b", r"\b(?:for\s+(?:startups|clients)|if\s+you\s+have\s+a\s+project)\b"),
+))
 _FIELD = r"\b(?:%s)\s*(?:[:?]|\s-\s)"
 _CV_FORM = tuple(re.compile(_FIELD % f, re.IGNORECASE) for f in (
     r"location|where|based\s+in", r"remote", r"(?:willing\s+to\s+)?relocat(?:e|ion)|r[ée]sum[ée](?:\s*/\s*cv)?|cv"))
 
 
-def _wide(text: str, company: bool) -> re.Match | None:
+def _far(text: str) -> str | None:
+    for part in text.split("|"):
+        for first, then in _FAR:
+            if (a := first.search(part)) and (b := then.search(part, a.end())):
+                return part[a.start():b.end()]
+    return None
+
+
+def _wide(text: str, company: bool) -> str | None:
     """The wider wordings, tried on a text without a hiring word. A "Company | Role | ..." post is not judged by its pitch."""
     if _EMPLOYER.search(text):
         return None
     if all(rx.search(text) for rx in _CV_FORM):
-        return _CV_FORM[2].search(text)
+        return _CV_FORM[2].search(text).group(0)
     if m := _WIDE.search(text):
-        return m
+        return m.group(0)
     if company or not _CONTACT.search(text):
         return None
-    return _PITCH.search(text) or (None if _NOT_OWN.search(text) else _OWN.search(text))
+    if m := _PITCH.search(text):
+        return m.group(0)
+    if far := _far(text):
+        return far
+    m = None if _NOT_OWN.search(text) else _OWN.search(text)
+    return m.group(0) if m else None
 
 
 def _patterns(text: str) -> tuple[re.Pattern, ...]:
@@ -173,8 +189,8 @@ def offer_words(text: str | None) -> str | None:
         if m := rx.search(text):
             return " ".join(m.group(0).split()).strip(" |*")
     from .adapters.hn import company_of
-    if m := _wide(text, bool(company_of(text))):
-        return " ".join(m.group(0).split()).strip(" |*.,;:!?-–—)]")
+    if words := _wide(text, bool(company_of(text))):
+        return " ".join(words.split()).strip(" |*.,;:!?-–—)]")
     return None
 
 
