@@ -1006,7 +1006,8 @@ def _renew(conn: sqlite3.Connection, t: Target) -> None:
     t.names, t.domains, t.keys = (sorted({*a, *b}) for a, b in ((t.names, now.names), (t.domains, now.domains), (t.keys, now.keys)))
 
 
-def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None = None, home: Path | None = None) -> dict:
+def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None = None, home: Path | None = None,
+           after: Callable[[], None] | None = None) -> dict:
     """Look again for what ``t`` names, delete it and put its names on the forgotten list, in one transaction. Logs a hash
     and counts. With ``home``, every saved evaluation page under ``<home>/gold`` that shows a name is deleted too and its pair line marked removed by forget
     (after the name is on the list, so a failure halfway leaves the name blocked and the rest to a second run)."""
@@ -1046,13 +1047,15 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
         done["gold_busy"] = gone["busy"]       # not checked: another gold command held the gold lock (``forget`` exits 1)
         done["gold_locked_out"] = gone["locked_out"]       # 1 then, also when no page was on disk yet
         done["gold_unreadable_folders"] = gone["unreadable_folders"]
-    if home is not None and not (orders is not None and orders.unread) and not (not_read or pairs_not_read or any(
-            done.get(k) for k in ("gold_locked_out", "gold_unreadable", "gold_unreadable_folders", "gold_pairs_unreadable"))):
-        conn.execute("DELETE FROM meta WHERE key=?", (note,))
     if not empty_log(conn, now):
         done["log_busy"] = 1       # not finished: a reader held the write-ahead log (``forget`` exits 1)
     if log is not None:
         log.write({"event": "forget", "type": t.etype, "mark": (fg.marks(t.etype, [t.query]) or [None])[0], **done})
+    if after is not None:     # what else shows the name (the calendar file): a stop in it keeps the note too
+        after()
+    if home is not None and not (orders is not None and orders.unread) and not (not_read or pairs_not_read or any(
+            done.get(k) for k in ("gold_locked_out", "gold_unreadable", "gold_unreadable_folders", "gold_pairs_unreadable"))):
+        conn.execute("DELETE FROM meta WHERE key=?", (note,))
     if orders is not None and orders.unread:      # named to the person, never in the log
         done["order_files_not_read"] = orders.unread
     if not_read:    # named to the person (``forget`` prints them), never in the log: a folder's name could be anything

@@ -1103,9 +1103,11 @@ def cmd_forget(args, app: App) -> int:
         if input("This cannot be undone. Erase? [y/N] ").strip().lower() not in ("y", "yes"):
             print("nothing changed")
             return 1
-    done = erase.forget(app.conn, t, app.now(), log, home=app.home)
-    for sink in app.sinks:  # the calendar feed is rebuilt, so it no longer shows the name
-        sink.write_all()
+    def rebuild() -> None:     # the calendar feed is rebuilt, so it no longer shows the name
+        for sink in app.sinks:
+            sink.write_all()
+
+    done = erase.forget(app.conn, t, app.now(), log, home=app.home, after=rebuild)
     words = {"entities": "record(s)", "links": "page link(s)", "items": "posting(s)", "signals": "signal(s)", "aliases": "alias row(s)",
              "qualifications": "qualify answer(s)", "suggestions": "suggestion(s) emptied", "texts": "text(s) with the name replaced",
              "snapshots": "snapshot(s) trimmed", "order_rows": "order row(s) deleted", "order_edits": "order row(s) with the name replaced",
