@@ -4,11 +4,14 @@
 or by ``look_again``. The name stays out of the rows and of their older values. All names are invented."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from ninshubur.__main__ import main
 from ninshubur.erase import Forgotten
 from ninshubur.explorer import handoff
+from ninshubur.forget_orders import REMOVED, Person
 from tests.conftest import NOW
 from tests.test_explorer_handoff_kept import full_disk, once, open_shop, titles
 from tests.test_explorer_paused_midrun import to
@@ -22,7 +25,7 @@ def shelf_page(records: dict[str, str]) -> str:
     """``shelf`` with addresses that hold no spaces."""
     page = shelf(records)
     for n, name in enumerate(records):
-        page = page.replace(f"/d/{name}", f"/d/{n}")
+        page = page.replace("/d/" + json.dumps(name)[1:-1], f"/d/{n}")
     return page
 
 
@@ -103,6 +106,7 @@ def test_a_record_that_is_the_person_stays_out(home, monkeypatch):
     ("An evening with J. Mari\u0301a Nu\u0301n\u0303ez", "An evening with [removed]"),
     ("songs of Jane Roe-Hale, Mary-Jane Roe and Jane Roe Jr", "songs of Jane Roe-Hale, Mary-Jane Roe and Jane Roe Jr"),
     ("Jane and Roe, Jane Doe", "Jane and Roe, Jane Doe"),
+    ("seen by Jane. Roe deer too", "seen by [removed] deer too"),      # a word too many, rather than a name too few
     ("a week in Paris", "a week in Paris"),
     (["Jane Roe", "Al Poe"], ["[removed]", "Al Poe"]),
     (["readings by Jane Roe", "tea"], ["readings by [removed]", "tea"]),
@@ -118,4 +122,47 @@ def test_what_is_taken_out_of_a_value(home, text, kept):
 def test_with_nobody_forgotten_nothing_is_looked_up(home):
     s = open_shop(home, {}, once())
     assert handoff.without_forgotten(Forgotten(s.main), "Recital by Jane Roe") == "Recital by Jane Roe"
+    s.main.close()
+
+
+# One written word that is two to the list, initials without spaces, vowel signs, a nickname in quotes, commas, an apostrophe, a slash,
+# another script's punctuation, and nine words.
+NAMES = ["Anne-Marie", "J.R. Roe", "राम सिंह", 'Jane "Jay" Roe', "Roe, Janet", "Siobhán O'Roe", "Jo (Joy) Roe", "Mari\u0301a Roe",
+         "Ａｎｎ・Ｒｏｅ", "Ana Maria Luisa del Pilar de la Roe Doe"]
+
+
+TEXTS = ["Recital by {}", "{}, piano, and Al Poe", "An evening (with {}) at 8", "for {}.", "{0} plays; {0} sings",
+         "songs of {}-Hale by others", "{}"]
+
+
+def test_a_page_read_again_loses_what_forget_takes_out(home):
+    s = open_shop(home, {}, once(), at=NOW)
+    fg, wrong = Forgotten(s.main), []
+    for name in NAMES:
+        fg.add("person", fg.marks("person", [name]), NOW)
+    for name in NAMES:
+        for text in TEXTS:
+            want, got = (scrub(text.format(name)) for scrub in (Person(name, [name]).scrub, lambda v: handoff.without_forgotten(fg, v)))
+            assert (REMOVED in want) == ("-Hale" not in text)
+            if got != want:
+                wrong.append((name, got, want))
+    assert wrong == []
+    s.main.close()
+
+
+def test_the_rows_after_a_page_is_read_again_are_as_forget_left_them(home):
+    """The command and the reading, on the same names."""
+    page = shelf_page({f"Recital by {n}": "A" for n in NAMES})
+    s = open_shop(home, {"/list": page}, make("7d"))
+    s.offer("/list")
+    s.run()
+    shown = [x.removeprefix("Recital by ") for x in titles(s)]      # as a person reads and types it: the store composes the accents
+    assert len(shown) == len(NAMES)
+    for name in shown:
+        forget(name)
+    left = titles(s)
+    assert left == ["Recital by [removed]"] * len(NAMES)
+    s.pages["/list"] = page + " "
+    assert s.run(7 * DAY) == ["/list"] and titles(s) == left
+    assert s.main.execute("SELECT COUNT(*) FROM item_changes").fetchone()[0] == 0
     s.main.close()
