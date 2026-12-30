@@ -1284,6 +1284,17 @@ def _probe_plan(app: App, src: SourceConfig, adapter, plan, probe_hosts: set[str
     else:
         test["field_validity"] = None
     checks = app.policy.admission_check(src.trust, spec, test, now=app.now())
+    # No answer at all (no network, DNS, TLS): every row that would judge the site says that instead, and still fails.
+    no_answer = not f.status and f.error and (f.error.lower().endswith(("error", "timeout"))
+                                              or (f.error == "refused:robots_unreachable" and not (robots and robots["status"])))
+    if no_answer:
+        host = host_of(plan.url)
+        said = {"H2": ("robots.txt disallows the planned path", f"not checked: {host} could not be reached"),
+                "H4": ("schema missing or field validity", "not checked: no page was read"),
+                "H5": ("test fetch status", f"{host} could not be reached (network, DNS or certificate); check the connection, "
+                                            "then run this again")}
+        checks = [dataclasses.replace(c, detail=said[c.criterion][1])
+                  if not c.ok and c.criterion in said and c.detail.startswith(said[c.criterion][0]) else c for c in checks]
     if path_prefix:  # the robots line never reads as a plain pass: it names the exception, its prefix and the terms
         checks = [dataclasses.replace(c, detail=c.detail.removesuffix("; robots allows")
                                       + f"; allowed by a reviewed exception: robots.txt disallows {urlsplit(plan.url).path} "
