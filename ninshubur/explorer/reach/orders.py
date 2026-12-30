@@ -470,7 +470,9 @@ def running(home: Path, conn: sqlite3.Connection, now: float) -> Running:
     from ... import orders as order_files
     from ..cycle import OrderRead
     live = order_files.running_unmet(home, now)
-    return Running({o.id: o for o in live}, {o.id: replace(OrderRead.of(o), stored=partial(stored_count, o)) for o in live},
+    pauses = order_files.pauses(home) if live else {}
+    return Running({o.id: o for o in live}, {o.id: replace(OrderRead.of(o), stored=partial(stored_count, o),
+                                                           pauses=tuple(pauses.get(o.id, ()))) for o in live},
                    {o.id: pages_left(conn, o, now) for o in live})
 
 

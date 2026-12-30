@@ -100,6 +100,7 @@ class OrderRead:
     required: tuple[str, ...] = ()
     again: float = 0.0   # seconds between two reads of a page that gave records (``much.look_again``); 0: never read again
     per_day: int = 0     # the order's ``much.pages_per_day``
+    pauses: tuple[tuple[float, float], ...] = ()   # when the order was paused and resumed (``orders.pauses``)
     stored: Callable[[list[dict]], int] | None = None  # how many of one page's records the order would store (``reach/orders.py``)
 
     @property
@@ -323,7 +324,8 @@ def order_batch(fr, limit: int, orders: Mapping | None, left: dict[str, int]):
     given: paused, finished, a draft, or gone) or with no pages left today in ``left``, and without a URL whose order used its last
     page on an earlier URL of this batch. ``left`` is counted down as URLs are given out. After them, with what room is left under
     ``limit``, the pages of ``orders`` that are due for another read (``Frontier.due_again``), one per site in all. With two or
-    more orders that have pages to read, they take turns for the places (``_in_turns``).
+    more orders that have pages to read, they take turns for the places (``_in_turns``). With the queued ones come the pages that owe
+    their records, and those that gave them while their order was paused (``Frontier.handed_in_pause``).
     ``explore run --dry-run`` plans with it too, so what it lists is what the run would read."""
     skip = {i for i, k in left.items() if k <= 0}
     if orders is not None:
@@ -334,8 +336,11 @@ def order_batch(fr, limit: int, orders: Mapping | None, left: dict[str, int]):
     # never leave a multiple of four to read, so there it is the second of the three.
     share = {i: 2 for i, o in (orders or {}).items() if isinstance(o, OrderRead) and o.per_day == 3}
     late ={oid: fr.due_again({oid: 2 * wait}, limit) for oid, wait in waits.items()}
-    if len((fr.queued_orders() - skip) | set(waits)) > 1:
-        every = fr.next_batch(_EVERY, skip_orders=skip, per_order=True)
+    paused = {i: urls for i, o in (orders or {}).items() if i not in skip and isinstance(o, OrderRead)
+              and (urls := fr.handed_in_pause(i, o.pauses) if o.pauses else ())}
+    also = {"also": [u for urls in paused.values() for u in urls]} if paused else {}
+    if len((fr.queued_orders() - skip) | set(waits) | set(paused)) > 1:
+        every = fr.next_batch(_EVERY, skip_orders=skip, per_order=True, **also)
         first = dict.fromkeys(r["order_id"] for r in every if r["order_id"] is not None)  # by their best URL
         first.update(dict.fromkeys(i for i, w in waits.items() if fr.due_again({i: w}, 1)))
         if len(first) > 1:
@@ -343,7 +348,7 @@ def order_batch(fr, limit: int, orders: Mapping | None, left: dict[str, int]):
             return
     sites: set[str] = set()
     room = limit
-    for row in fr.next_batch(limit, skip_orders=skip):
+    for row in fr.next_batch(limit, skip_orders=skip, **also):
         own = row.get("order_id")
         while room > 0 and late.get(own) and left.get(own, 0) > 0 and left[own] % 4 == share.get(own, 0):
             old = late[own].pop(0)
@@ -659,6 +664,9 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
     mark = spec.mark if spec is not None else None
     if again:
         fr.forget_read_as(url)
+    if spec is not None and spec.pauses and row.get("owed") is None and url in fr.handed_in_pause(row["order_id"], spec.pauses):
+        fr.owe(url, fr.now())   # said before it is asked for: a try without an answer moves the date of its last read
+        row = {**row, "owed": fr.now(), "read_as": None}
     same = again and mark is not None and row.get("read_as") == mark  # asked with the last read's validators: 304 is an answer
     out = await gate.fetch(url, record=False, **({"unless_changed": True} if same else {}),
                            **({"got": answer.page} if answer else {}))

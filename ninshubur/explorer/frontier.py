@@ -70,6 +70,7 @@ MAX_MISSES = 3   # second reads in a row without a record, after which the page 
 # A second read the site was too busy for, or did not answer, is no miss: the page waits this many days at most, one day longer
 # after each such read in a row.
 MAX_WAIT_DAYS = 7
+PAGE_S = 600.0   # one page's work, from its answer to its records' hand-off, takes less than this
 
 
 # Refusal codes that name an attempt to reach this machine or its network rather than a public page.
@@ -295,14 +296,16 @@ class Frontier:
         """Pages a day for a site on this rung of the trial ladder (``stage_day_cap``)."""
         return stage_day_cap(stage, self.limits)
 
-    def next_batch(self, n: int, *, skip_orders: Collection[str] = (), per_order: bool = False) -> list[dict]:
+    def next_batch(self, n: int, *, skip_orders: Collection[str] = (), per_order: bool = False,
+                   also: Collection[str] = ()) -> list[dict]:
         """Up to ``n`` queued URLs, at most one per site, from open sites with day budget left (the budget depends on the
         site's rung, ``day_cap``). Sites whose last ``RECENT_WINDOW`` pages brought new records go first, the most such pages
         first; then sites never read; then sites that were read and brought nothing lately. A URL read for an order never
         waits behind the second group. Oldest first within each. URLs queued for an order in ``skip_orders`` are left out before the
         one-per-site choice, so a paused order's URL never holds up the others of its site. ``per_order`` gives one per site
         and order instead, for ``cycle.order_batch`` to choose among. A page read already whose records were not handed off (``owed``)
-        is taken like a queued one, before its site's other URLs; its row says ``again`` when it gave records before."""
+        is taken like a queued one, before its site's other URLs; its row says ``again`` when it gave records before. So are the pages
+        in ``also``, URLs that were read already."""
         today = time.strftime("%Y-%m-%d", time.gmtime(self.now()))
         lim = self.limits
         skip = sorted(skip_orders)
@@ -322,10 +325,12 @@ class Frontier:
                                         ORDER BY COALESCE(f.outcome LIKE 'busy %', 0), f.status='queued', f.added_at, f.url) AS k
               FROM explorer_frontier f JOIN explorer_sites s ON s.site = f.site
                 LEFT JOIN good g ON g.site = f.site
-              WHERE (f.status='queued' OR f.status='fetched' AND f.owed<=?) AND s.status='open' AND {NOT_WAITING} {left_out}
+              WHERE (f.status='queued' OR f.status='fetched' AND (f.owed<=?
+                       OR f.url IN (SELECT value FROM json_each(?)))) AND s.status='open' AND {NOT_WAITING} {left_out}
                 AND (s.day IS NOT ? OR s.pages_day < CASE s.stage WHEN 'admitted' THEN ? WHEN 'trial' THEN ? ELSE 1 END))
             WHERE k = 1 ORDER BY turn, good_pages DESC, added_at, url LIMIT ?""",  # noqa: S608 — the fragment is a constant and '?' marks; values go as parameters
-                    (RECENT_WINDOW, self.now(), self.now(), *skip, today, lim.pages_per_site_day, lim.trial_pages_per_day, max(n, 0) + len(held)))
+                    (RECENT_WINDOW, self.now(), json.dumps(list(also)), self.now(), *skip, today,
+                     lim.pages_per_site_day, lim.trial_pages_per_day, max(n, 0) + len(held)))
         return [r for r in batch if host_of(r["url"]) not in held][:max(n, 0)]
 
     def due_again(self, waits: Mapping[str, float], n: int, *, skip_sites: Collection[str] = ()) -> list[dict]:
@@ -394,6 +399,17 @@ class Frontier:
         with self.conn:
             self.conn.execute("UPDATE explorer_frontier SET gave_at=?, misses=0, read_as=?, ended=?, owed=NULL WHERE url=?",
                               (self.now(), mark, ended, url))
+
+    def handed_in_pause(self, order_id: str, pauses: Collection[tuple[float, float]]) -> list[str]:
+        """The order's pages whose records were handed off while it was paused (``orders.pauses``) and that were not read since. Main
+        takes no line found after a pause, and whether it had to refuse these is not known here. The pause's times are whole seconds,
+        cut: a page of the second it began in counts too, and so does one of the second it ended in. A read and its hand-off are never
+        ``PAGE_S`` apart; without that, a ``gave_at`` that is a guess (``ensure_schema``) would bring old pages back."""
+        if not pauses:
+            return []
+        return [r["url"] for r in rows(self.conn, """SELECT url, gave_at, fetched_at FROM explorer_frontier
+                                                     WHERE order_id=? AND status='fetched' AND gave_at IS NOT NULL""", (order_id,))
+                if any(start <= r["gave_at"] < r["fetched_at"] + PAGE_S and r["fetched_at"] < end + 1 for start, end in pauses)]
 
     def owe(self, url: str, since: float) -> None:
         """``url``'s records are not safely in the hand-off file: ``next_batch`` gives the page again from ``since`` on, inside the
