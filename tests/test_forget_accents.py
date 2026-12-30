@@ -33,7 +33,7 @@ def test_the_name_without_its_accents_is_somebody_else(typed):
 
 
 @BOTH
-def test_forget_rewrites_the_hand_off_file(env, home, typed, stored):
+def test_forget_rewrites_the_hand_off_file(env, home, typed, stored):  # noqa: F811
     path = home / "explorer" / "out" / "a.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     row = {"id": "x1", "order": "a", "fields": {"note": f"hosted by {stored} this year"}}
