@@ -6,7 +6,7 @@ turns them into timed suggestions: "this company is hiring sales roles, write to
 "this conference in a client city starts in 40 days, decide by Friday". A person accepts,
 dismisses or completes each suggestion. Nothing is sent anywhere automatically.
 
-Everything lives on the machine that runs it, in one folder: `~/.ninshubur/`.
+Everything it stores lives on the machine that runs it, in one folder: `~/.ninshubur/`.
 
 ## 1. Install (once per machine)
 
@@ -24,7 +24,7 @@ ninshubur check
 ```
 
 `check` must end with `ok`. If it says "refusing to run", a config file is malformed; the
-message names the line.
+message names the line, or the key and what it may hold.
 
 Settings can also stand as `NAME=value` lines in a file named `.env`. The one that counts is in the folder you type the
 command in (for an installed service, the folder you cloned), every command but `demo` and `bench` reads it, and a variable
@@ -831,7 +831,10 @@ logged in `~/.ninshubur/explorer/logs/fetch.jsonl` (robots.txt reads and followe
 ## 6e. The explorer: frontier and gate
 
 The explorer is Ninshubur's open-web discovery, kept apart from your sources. It has its own database and logs in
-`~/.ninshubur/explorer/`; deleting that folder resets it without touching anything else. It has a frontier (what
+`~/.ninshubur/explorer/`. Deleting that folder resets the explorer, and more: `pace.db` in it also tells the main
+crawler how long each site asked to be left alone, `out/` holds finds the main crawler may not have read yet, and a
+`STOP` file there is what keeps a stopped explorer stopped. So stop the daemon and the explorer's timer first, and
+keep `pace.db`, and `STOP` if there is one. The explorer has a frontier (what
 may be asked for), a gate (how it is asked), a sandboxed parser, a trial ladder and a one-way hand-off into the main
 crawler (section 6f).
 
@@ -879,7 +882,8 @@ deploy/linux/install-explorer.sh --check   # `explore check` under the timer's o
 
 **The parser runs in bubblewrap** (`bwrap`, install it from your distribution: `apt install bubblewrap`). Inside:
 no network, no home folder, an empty environment, read-only system files, 1 GB of memory, 10 s of CPU and 20 s of
-wall clock per page. Without `bwrap`, `explore run` fetches nothing: an unparsed page is never used. Its output is
+wall clock per page. Without `bwrap`, `explore run` fetches nothing: an unparsed page is never used. The sixth
+run in a row without it writes the explorer's STOP file: install `bwrap`, then run `ninshubur explore resume`. The parser's output is
 checked again outside (exact keys, types, sizes) and scanned for injection; a page with any taint offers no links
 (a page with a `curl ... | sh` install line counts, so the explorer finds fewer sites through such pages), and one
 with high taint hands nothing on. The page's text is never kept, so the detectors it tripped are what is recorded:
@@ -914,7 +918,9 @@ never read, and it counts as a page that yielded nothing. So does a page over th
 1,000,000): the page is refused (`body_too_large`) and its site goes on. (A certificate that fails while `robots.txt` is being read
 shows as `robots_unreachable` instead: nothing is fetched from the site, and the probe and no-yield rules stop it.) A
 site that doesn't answer the probe (it's down, its robots.txt says no, or it answers 429 or 503) is asked again once a
-day and stopped after three tries (`probe_tries`), so it can't hold up the queue. A page that answers 429 or 5xx stays
+day and stopped after three tries (`probe_tries`), so it can't hold up the queue. If the last try got no answer (a
+time-out, a `robots.txt` that did not answer, 429 or 503), the site is opened again by itself after 1 day, and if it is
+stopped that way again, after 3 days, then 7; after that it stays stopped. A site whose `robots.txt` says no is not opened again. A page that answers 429 or 5xx stays
 queued: it counts as one of that day's pages, goes behind its site's other links, is asked again on a later day (UTC), not before
 the site's `Retry-After`, and is marked failed with that status after three tries.
 
@@ -936,7 +942,9 @@ message is never written or printed, since it can quote the page. Three such pag
 rest of the queue waits; three halted cycles in a row write the STOP file (only a cycle that reads a page with no error of
 ours starts the count again; an offline, byte-budget or empty-queue cycle keeps it). `explore run` then ends with a line naming how many pages failed and the log to read, and
 exits 1 (2 stays for the explorer's own stops: STOP file, no sandbox; a spent byte budget is waiting and exits 0). A page taken off this way isn't
-read again, even after the fix: `explore offer` answers `already_known` for a URL the frontier already holds.
+read again, even after the fix: `explore offer` answers `already_known` for a URL the frontier already holds. The
+exception is an error of this computer's own disk (full, read-only, or a locked database): then the page stays in the
+queue for a later run, although the line in `explore run` says it was taken off.
 
 **A page that answered 200 and held nothing usable is named**: `page_bot_check`, `page_login_wall`,
 `page_consent_wall`, `page_not_found`, `page_closed`, `page_maintenance` or `page_empty` (no text without its scripts).
@@ -986,7 +994,8 @@ don't count, and neither does a redirect to an app link or an FTP server, nor a 
 or Wi-Fi not back after a wake: the cycle asks whether the machine is online, as for any request that gets no
 answer). `ninshubur status` says so while the explorer is stopped. `explore resume` starts the count again from
 zero, and so does deleting the STOP file by hand after a tripwire stop. `explore run` also refuses when the
-explorer folder is over 500 MB (`disk_quota_bytes`).
+explorer folder is over 500 MB (`disk_quota_bytes`), and writes the STOP file: free some space, then run
+`ninshubur explore resume`.
 
 While the tripwire holds the explorer stopped, `explore status` lists the attempts that tripped it, read back from
 the explorer's log, oldest first, one line each: when, the site, how (`connect` or `redirect`) and the URL cut short,
@@ -1477,7 +1486,8 @@ stay together from the page to the file:
   would make two rows of one record.
 - The type `float` takes no currency, and Try says so when a price has a currency with it.
 - In an `int` field a comma before every group of exactly three digits marks thousands: `91,450` is 91450. `91,45`, `1,23,456` and
-  `1,049.90` are left out. A `float` field takes no comma, because `1,649` is 1.649 on some pages. For the same reason Try on a page suggests
+  `1,049.90` are left out. A `float` field reads a comma only beside its unit and when one reading is left:
+  `46,5 qm` is 46.5 and `1,649.5 kg` is 1649.5. `46,5` alone stays empty, and so does `1,649`, with or without a unit, because it is 1.649 on some pages. For the same reason Try on a page suggests
   text (`str`) for a number with a comma; choose `int` when you know it is a whole number. Known risk: in an `int` field a page's `1,649`
   that means 1.649 is read 1,000 times too high, when neither the page's language nor its other numbers show that it writes decimals
   with a comma; when they do, the field stays empty. It stays empty too with `recipes: on` or in an order too large to tell the page
@@ -1666,7 +1676,7 @@ The load settings below have limits in code ([guardrails.md](guardrails.md), G38
 |---|---|---|
 | `timezone` | displayed times and the day they fall on | Europe/Lisbon |
 | `costs.minutes.<kind>` | human minutes charged per kind | prospecting 20 (+3 per matched prospect), cfp 120, hiring 15, request 10 |
-| `budgets.hourly_rate_usd` | what a minute of your time is worth | 60 |
+| `budgets.hourly_rate_usd` | what an hour of your time is worth, in USD | 60 |
 | `base_value_usd.<kind>` | expected value before scaling | prospecting 600, cfp 800, request 400, hiring 250, outage 50 |
 | `corroboration_value_usd` | above this, single T2/T3 evidence is held | 300 |
 | `budgets.daily_bytes` | download cap per day (a whole number from 1 to 2,000,000,000; 0 is refused, not read as no cap) | 200 MB |
@@ -1844,14 +1854,18 @@ If another program is reading the database at that moment, the rows are deleted 
   stored Hacker News comment recognised as a person offering their own work, in which the name is found, is
   listed in the preview and deleted.
 - **Files that keep a trace.** The explorer's hand-off files (`explorer/out/`, the newest 14) can show the name;
-  the preview counts them. `forget person` with a name of two or more words takes the name out of these files, of the
-  order rows and of the sheets under `feeds/`; `forget company` leaves them. The logs under `logs/` and `explorer/logs/` and the database's fetch history keep the
+  the preview counts them. `forget person` with a name of two or more words takes the name out of these files, of
+  order rows, and of the order sheets and the explorer's rows in item lists under `feeds/`; `forget company` leaves them. Prospect
+  exports, label sheets and digests under `feeds/` stay as they are. So do a web address in an order row that holds the name, and a
+  value that is only close to it. The preview lists them (of the files and of the close values the first 20, with the
+  total): delete or edit them yourself. The logs under `logs/` and `explorer/logs/` and the database's fetch history keep the
   addresses that were fetched, and an address can hold a company's name. `forget` changes neither the logs nor that history and says so
   each time. It does not look at copies you made of the data folder.
 - **While a crawl runs.** A crawl that checks the list just before `forget` finishes can still store one record
   just after. If one was running, run the same `forget` again.
 - **While it asks.** What a crawl stores about the name before you answer is deleted too, so "erased" can
-  count more than the preview did.
+  count more than the preview did. Two things are not looked for again: a comment in which someone offers their own
+  work, and a stored `robots.txt` answer. If a crawl was running, run the same `forget` again.
 - **Saved evaluation pages.** If you built a gold set (section 8g), `forget` also deletes every page saved
   under `gold/` that shows the name, marks its pair line removed, and says how many it deleted. Those pages are
   never asked for again for that record, a later page that shows the name (at any number of words) is not
@@ -1884,7 +1898,7 @@ The top of the page is two lines drawn as a map: sources (S1 admitted, S2 fetch,
 
 | On the page | Same as | What the preview says |
 |---|---|---|
-| Stop all fetching / Resume fetching | `ninshubur stop "reason"` / `ninshubur resume` | what stops, and who stopped it and why when you resume |
+| Stop all fetching / Resume fetching | `ninshubur stop "reason"` / `ninshubur resume` | what stops, and where the stop came from and why when you resume |
 | Pause… / Resume… on a source | `sources disable NAME` / `sources enable NAME` | that a quarantine stays until `sources review NAME --clear` |
 | Close the breaker… (explorer) | `explore resume` | why the explorer was stopped |
 | Apply / Undo in the settings table | `settings apply --yes` / `settings undo` | old and new value of each key; nothing is written until Apply |
@@ -1892,7 +1906,7 @@ The top of the page is two lines drawn as a map: sources (S1 admitted, S2 fetch,
 
 Settings that change what is fetched, stored, sent or admitted are listed as locked, with the reason; they stay in `config.yaml` (docs/settings.md).
 
-**Stop all fetching.** `ninshubur stop "away for a week"` (or the button) writes a `STOP` file in the data folder, beside `config.yaml`, with who, when and why. While it exists, no site is asked for anything (calls to a model are not stopped): `ninshubur run`, `lookup`, `sources test` and `sources add` refuse and say why, the daemon keeps running and keeps its heartbeat but fetches nothing and probes no network, and the explorer refuses at its gate. A fetch already running halts at its next request. `ninshubur resume` removes the file (`resume --dry-run` shows who stopped it and why first). Both changes are one line in `logs/policy.jsonl` (`fetching_stopped`, `fetching_resumed`). It is a plain file, so it works on any system with or without a service manager; `systemctl --user stop ninshubur.service` is a coarser switch that also stops the daemon's other work. The explorer's own switch (`explore stop`, section 6f) is separate and stays as it was: the explorer needs both released to run.
+**Stop all fetching.** `ninshubur stop "away for a week"` (or the button) writes a `STOP` file in the data folder, beside `config.yaml`, with when, why and where it came from: `the web page` for the button, and `alex` for every stop typed in a terminal, whoever typed it. While it exists, no site is asked for anything (calls to a model are not stopped): `ninshubur run`, `lookup`, `sources test` and `sources add` refuse and say why, the daemon keeps running and keeps its heartbeat but fetches nothing and probes no network, and the explorer refuses at its gate. A fetch already running halts at its next request. `ninshubur resume` removes the file (`resume --dry-run` shows that note first). Both changes are one line in `logs/policy.jsonl` (`fetching_stopped`, `fetching_resumed`). It is a plain file, so it works on any system with or without a service manager; `systemctl --user stop ninshubur.service` is a coarser switch that also stops the daemon's other work. The explorer's own switch (`explore stop`, section 6f) is separate and stays as it was: the explorer needs both released to run.
 
 **What keeps the page safe.** It listens on 127.0.0.1 only. It answers only when the request's `Host` is `127.0.0.1:PORT` or `localhost:PORT`, so a web page that points the browser at your machine under another name gets nothing (421). It sends no CORS headers, so no other page can read an answer. Every change needs a token made when the server started and the page's own `Origin`; without them it answers 403. A `Content-Security-Policy` of `default-src 'self'` (no inline script) is sent with every page. Everything that came from a crawl is drawn as text, never as markup, and people appear only as counts. Looking at the page only reads the database and creates no folder or file.
 
@@ -1908,7 +1922,7 @@ Settings that change what is fetched, stored, sent or admitted are listed as loc
 
 Every step of a fetch can be watched as it happens: robots.txt, the request, the response, the transport and byte checks, the page text the crawler parsed, the parse, each declared field kept or dropped (with why, and where: a JSON path such as `$.jobs[0].title`), taint, each item kept, held or dropped, the suggestions, and the end. Each step is one small JSON event: `seq`, `ts`, `source`, `step`, `url` (scheme, host and path; query values are left out, the names stay), `status`, `bytes`, `ms`, `verdict` and `reason`. A `response` also says where its time went: `pause_ms` (the polite wait for this host's slot), `wait_ms` (sent to first header) and `recv_ms` (receiving the body). A `field` names its `record` (such as `$.jobs[0]`), and a field that set a detector off carries its `taint` codes and, while someone watches the page text, the matched words as `marks` (at most 3, 120 characters each). Nobody watching costs nothing: no event is even built, and `logs/fetch.jsonl` and `logs/policy.jsonl` read exactly as before.
 
-**Look now.** `ninshubur look SOURCE` fetches one admitted source now and prints one line per step:
+**Look now.** `ninshubur look SOURCE` fetches one address of an admitted source now, the first it still asks (a source with several boards shows one), and prints one line per step:
 
 ```bash
 ninshubur look acme-jobs            # one line per step, for a person
@@ -2111,8 +2125,9 @@ Pages saved by an earlier version sit wherever `--out` pointed. Under `gold/`, t
 
 ## 9. Moving it to a shared machine
 
-The folder `~/.ninshubur/` is the entire state. To move: install on the new machine (section 1),
-copy the folder, run `ninshubur check`, install the service. Keep the folder private (the
+The folder `~/.ninshubur/` holds everything Ninshubur stored. To move: install on the new machine (section 1),
+copy the folder, and also the `.env` in the folder you cloned and any file that `NINSHUBUR_CONFIG` or
+`NINSHUBUR_PROFILES` names, if you use them. Then run `ninshubur check`, install the service. Keep the folder private (the
 Linux and macOS installers set 0700). Once licensed person data is enabled (Apollo, HubSpot; a later phase),
 treat that machine like the CRM: disk encryption, no shared logins, backups handled as CRM
 exports are.
@@ -2136,7 +2151,7 @@ exports are.
 
 | Symptom | Where to look |
 |---|---|
-| "refusing to run" | the message names the config or policy line |
+| "refusing to run" | the message names the line in the config or policy file, or the key and what it may hold |
 | a source shows `suspect` or `quarantined` | `ninshubur sources review <name>`; `--clear` after reading the reasons |
 | a source shows `paused` | someone ran `sources disable`; `sources enable <name>` resumes it |
 | "has no current admission record" | `ninshubur sources test NAME` (or `sources test --all`); a changed trust block needs a new test |
