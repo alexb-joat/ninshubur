@@ -93,9 +93,9 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   three sets of invented comments (December 2026) it stored 0 of 150 personal offers, and dropped 9 of 35 job
   ads, 4 of 11 requests and 102 of 104 other comments.
   The rule was shaped after an earlier version had been counted on the same sets, and comments written to
-  get past it did: 11 of 36 in the last such try, 17 of 110 in all three. A person who writes like a company ("Name | Role | City |
-  Hybrid") is stored as one, with name and address: an offer worded exactly like a company's ad cannot be told
-  from it. None of these is a rate for real threads. **Do not count on this to keep people's contacts
+  get past it did: 11 of 36 in the last such try, 17 of 110 in all three. A person who writes like a
+  company ("Name | Role | City | Hybrid"), or who gives an address such as `jobs@` or `hr@`, can be stored as
+  one, with name and address: an offer worded exactly like a company's ad cannot be told from it. None of these is a rate for real threads. **Do not count on this to keep people's contacts
   out.**
 - **Phone numbers in a stored Hacker News comment are replaced by `[phone]`.** A number of seven digits, one
   written in words and one inside most links are not seen, and now and then another number is taken for a
