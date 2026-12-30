@@ -31,6 +31,7 @@ from .items import Item
 from .live import HUB
 from .logs import JsonlLog, read_jsonl
 from .policy import Policy
+from .selfoffer import NOT_STORED
 
 REVIEW_LAPSED = "trust review overdue (H8)"  # how the reason of ``review_overdue`` begins; the health it had follows
 _LAPSED = re.compile(re.escape(REVIEW_LAPSED) + r"; reviewed_at (\S+); it was (ok|suspect)(?:: (.*))?", re.S)
@@ -322,7 +323,8 @@ class Ingestor:
                                        unread=None if doc_findings else parsed.event_list_unread)
 
         high_items = [i for i in parsed.items if i.taint_severity == "high"]
-        medium_items = [i for i in parsed.items if i.taint_severity == "medium"]
+        # A comment that is not stored is not counted either: nothing would know it again at the next reading of its thread.
+        medium_items = [i for i in parsed.items if i.taint_severity == "medium" and i.attrs.get("classification") not in NOT_STORED]
         live = HUB.on
         # A dropped item is never stored, so a re-fetched document (a growing thread) would show it as new each time
         # and one post would quarantine its whole source. It counts once: when its URL and text are first dropped
@@ -363,7 +365,7 @@ class Ingestor:
                                    "action": "stored_tainted_held"})
         clean_doc = not doc_high and not drift and not high_items
         if clean_doc:
-            if not medium_items:  # a document that carries tainted content earns no credit, on any sighting
+            if not any(i.taint_severity == "medium" for i in parsed.items):  # a document that carries tainted content earns no credit, on any sighting
                 self.adjust_reputation(name, self.rep.get("parse_ok", 0.01))
             self.conn.execute("UPDATE source_stats SET parse_ok=parse_ok+1 WHERE source=?", (name,))
         elif not (new_high or doc_high or drift):  # read well; it still holds a post that was dropped, and counted, before
@@ -381,7 +383,7 @@ class Ingestor:
             self._ask_in_full(fetched.plan.key)
         hold_all = health in ("suspect", "quarantined")
 
-        skipped = offers = 0
+        skipped = offers = unclear = 0
         for it in parsed.items:
             if it.taint_severity == "high":
                 continue
@@ -389,6 +391,11 @@ class Ingestor:
                 offers += 1
                 if live:
                     HUB.emit("item", source=name, verdict="dropped", reason="a person offering their work: not stored", uid=it.uid)
+                continue
+            if it.attrs.get("classification") == "UNCLEAR":  # a comment that is neither a job ad nor a request to hire
+                unclear += 1
+                if live:
+                    HUB.emit("item", source=name, verdict="dropped", reason="neither a job ad nor a request to hire: not stored", uid=it.uid)
                 continue
             if self.forgotten.blocks(it):
                 skipped += 1
@@ -428,12 +435,14 @@ class Ingestor:
             self.policy_log.write({"event": "forgotten_skipped", "source": name, "items": skipped})
         if offers:
             self.policy_log.write({"event": "self_offer_skipped", "source": name, "items": offers})
+        if unclear:
+            self.policy_log.write({"event": "unclear_comment_skipped", "source": name, "items": unclear})
         rep.candidates = self._store_candidates(name, parsed.candidates)
         rep.boards = self.store_boards(name, parsed.boards)
         self.conn.execute("UPDATE source_stats SET items_total=items_total+? WHERE source=?", (rep.stored, name))
         if clean_doc and parsed.items:
             self._snapshot(name, [i for i in parsed.items if i.taint_severity is None and not self.forgotten.blocks(i)
-                                  and i.attrs.get("classification") != "SEEKING_WORK"])
+                                  and i.attrs.get("classification") not in NOT_STORED])
             rep.snapshot = True
         rep.health_after = health
         r = self.source(name)

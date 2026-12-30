@@ -233,8 +233,8 @@ _AD = re.compile("|".join((
     r"\bшукаємо\b|\bкомпанія\b.{0,30}\bшукає\b|\bнадсилайте\b|\bвакансія\b|\bтражимо\b|\bзапошљава\w*",
     r"\bzapošljava\w*|\btražimo\b|\bprijave na\b|\bzatrudni\w+|\bszukamy\b|\bposzukujemy\b|\bCV na adres\b|招聘|诚聘|我们.{0,6}招",
 )), re.IGNORECASE)
-# What a company's line of fields has and a person's rarely has. "Full-time" and "Remote US" are in both, so they say nothing.
-_POST = re.compile(r"\b(?:visa|sponsor\w*|equity|salary|multiple roles|we|our|YC [WSF]\d\d|CDI|somos|мы|ми)\b"
+# What a company's line of fields has and a person's rarely has. "Full-time" and "Remote" are in both, so they say nothing.
+_POST = re.compile(r"\b(?:visa|sponsor\w*|equity|salary|multiple roles|we|our|on-?site|hybrid|YC [WSF]\d\d|series [a-e]|\d+ people|CDI|somos|мы|ми)\b"
                    r"|[$€£]\s?\d|\d\s?k\b|\b(?:EUR|USD|GBP|CHF|NOK)\b", re.IGNORECASE)
 _CVISH = re.compile(r"\b\d+\+? ?(?:years|yrs)\b(?! of exp\w* (?:needed|required))|\b(?:eur|usd|gbp|[$€£])\s?/\s?(?:h|d)"
                     r"|(?:\bper|\ban?|/) ?(?:hour|hr|day)\b|github\.com/|\b(?:r[ée]sum[ée]|portfolio|cv)\s*:", re.IGNORECASE)
@@ -273,6 +273,10 @@ _HAND = re.compile(r"^(?:need|looking for|want)\b[^.?]{0,60}\?|\?\s*(?:i|we|that
 _BOAST = re.compile(r"\bmy (?:cv|r[ée]sum[ée]|portfolio|rates?|github|services?|reel|background|skills)\b|\bcv:|\brates\b"
                     r"|\bavailable (?:from|now|immediately)\b|\b\d+\+? (?:years|yrs)\b(?! old)"
                     r"|\bi (?:can (?:start|help|build|do|work|take)|offer|speciali[sz]e|build|make|design|translate|consult|fix)\b", re.IGNORECASE)
+
+
+# The labels of comments that are dropped before storage: a person offering their work; neither an ad nor a request.
+NOT_STORED = frozenset({"SEEKING_WORK", "UNCLEAR"})
 
 
 def sort_comment(text: str | None) -> str:

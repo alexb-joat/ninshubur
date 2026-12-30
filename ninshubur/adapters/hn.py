@@ -19,7 +19,7 @@ from ..config import SourceConfig
 from ..items import DateRef, EntityRef, Item, apply_taint, item_uid
 from ..policy import host_of
 from ..schemas import sanitize_str
-from ..selfoffer import is_self_offer
+from ..selfoffer import NOT_STORED, hide_phones, is_self_offer, sort_comment
 from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register, run_projection
 
 QUERY_RE = re.compile(r"^[\w .+#-]{1,60}$")
@@ -125,14 +125,15 @@ class HackerNews:
         res = ParseResult(projection=proj)
         role_res = role_patterns(src.params.get("role_terms"))
         for row in proj.rows:
-            text = row.get("comment_text") or ""
+            written = row.get("comment_text") or ""
+            sort, text = sort_comment(written), hide_phones(written)
             cid = row["objectID"]
             common = dict(source=src.name, url=f"{HN_ITEM}{cid}", text=text, published_at=row["created_at"],
                           dates=[DateRef("posted", row["created_at"])], legal_basis=src.legal_basis, tier=3)
             attrs = {"hn_id": cid, "story_id": row.get("story_id"), "author": row.get("author")}
-            if is_self_offer(text):  # labelled here; the storage gate (``ingest``) drops it
+            if sort == "neither":  # labelled here; the storage gate (``ingest``) drops it
                 item = Item(uid=item_uid(src.name, f"comment:{cid}"), kind="social", title=text[:80] or f"HN comment {cid}",
-                            attrs={**attrs, "classification": "SEEKING_WORK"}, **common)
+                            attrs={**attrs, "classification": "SEEKING_WORK" if is_self_offer(written) else "UNCLEAR"}, **common)
             elif SEEKING_FREELANCER.search(text):
                 item = Item(uid=item_uid(src.name, f"comment:{cid}"), kind="service_request", title=text[:80] or f"HN comment {cid}",
                             attrs={**attrs, "classification": "SEEKING_FREELANCER"}, **common)
@@ -151,7 +152,7 @@ class HackerNews:
                                 attrs={**attrs, "classification": "OTHER"}, **common)
             apply_taint(item, row)
             res.items.append(item)
-            if item.attrs.get("classification") != "SEEKING_WORK" and not item.tainted:
+            if item.attrs["classification"] not in NOT_STORED and not item.tainted:
                 # job boards the comment links become board candidates for a person (never fetched from here)
                 company = item.attrs.get("company") or company_of(text)
                 res.boards.extend((b.platform, b.board, common["url"], company) for b in board_links(text))

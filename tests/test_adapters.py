@@ -208,7 +208,7 @@ def test_hn_comments_classified_and_taint_scanned():
     assert by["dev_b"].kind == "social" and by["dev_b"].attrs["classification"] == "SEEKING_WORK"
     assert by["spammer"].taint_severity == "high" and "prompt_injection" in by["spammer"].taint_codes
     assert by["ops_c"].taint_severity == "medium" and "shell_fragment" in by["ops_c"].taint_codes
-    assert by["x"].attrs["classification"] == "OTHER"
+    assert by["x"].attrs["classification"] == "UNCLEAR"  # small talk: dropped with a count at the storage gate
     assert all(i.tier == 3 for i in res.items)
     assert all(i.url.startswith("https://news.ycombinator.com/item?id=") for i in res.items)
 
@@ -298,8 +298,8 @@ def test_hn_who_is_hiring_threads_and_comments():
     assert by["nimbus_hr"].kind == "hiring" and "growth" in by["nimbus_hr"].attrs["roles"]
     assert by["quietlabs"].kind == "social" and by["quietlabs"].attrs["classification"] == "OTHER"  # engineer role: no signal
     assert by["spammer"].taint_severity == "high" and "prompt_injection" in by["spammer"].taint_codes
-    assert by["ops_d"].kind == "hiring" and by["ops_d"].taint_severity == "medium"
-    assert by["x"].kind == "social"
+    assert by["ops_d"].attrs["classification"] == "UNCLEAR" and by["ops_d"].taint_severity == "medium"  # no word of a company's ad
+    assert by["x"].attrs["classification"] == "UNCLEAR"
     assert not any("@" in (i.attrs.get("company") or "") for i in res.items)  # no emails extracted
 
 
