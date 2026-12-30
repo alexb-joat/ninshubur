@@ -96,6 +96,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- `Retry-After` on a redirect is waited out before the next hop; it was read only on 429 and 503 answers.
 - A page or `robots.txt` that redirects to a host name that is no name (`https://xn--/`) fails that one request. The error used to end the source's whole run, so its other feeds or sites were not read.
 - A coming event is dropped only when its own homepage fails three times in a row. Before, three dead or disallowed subpages in one run were enough, and nothing said so. A subpage that fails three times in a row is left alone for 30 days. `ninshubur status` names the coming events that are no longer asked, and `policy.jsonl` has a line for each.
 - An event's site is no longer given up because of Ninshubur's own limits. Three runs with the daily byte budget spent (or a pause, a missing turn, a denied host) counted as three failures of the site, and the event was never asked again. Our own refusals now count against no event, and events dropped that way are asked again.

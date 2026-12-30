@@ -1309,7 +1309,8 @@ class Fetcher:
                       expected: str | None = None, truncate: bool = False, into: Fetched | None = None):
         req = self._client.build_request(method, url, headers=headers, content=body)
         resp = await self._client.send(req, stream=True)
-        if resp.status_code in (429, 503) and resp.headers.get("retry-after"):  # now: a body that breaks off would lose the wait
+        # Now: a body that breaks off would lose the wait. On a redirect it is the wait before the next hop (RFC 9110 10.2.3).
+        if (resp.status_code in (429, 503) or resp.status_code in REDIRECT_CODES) and resp.headers.get("retry-after"):
             self.gate.note_retry_after(host_of(url), retry_after_s(resp.headers["retry-after"], self.now()))
         if HUB.on:  # the headers are in, the body not yet: the screen shows waiting and receiving apart
             resp.extensions[HEADERS_AT] = self.now()
