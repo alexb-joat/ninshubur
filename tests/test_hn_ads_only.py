@@ -21,6 +21,8 @@ ADS = [
     "We're hiring two firmware engineers in Eindhoven: https://copperline.example/careers",
     "Hi, I'm the CTO at Lintel. We're hiring two backend developers in Prague, write to me: cto@lintel.example",
     "Cobble | Product Engineer | NYC | In person | We are 12 people building tools for masons. Reach me at ann@cobble.example",
+    "Quoin | Full-stack Developer | Remote | Full-time | Quoin makes scheduling software for clinics. talk@quoin.example",
+    "Senior Reliability Engineer @ Pellucid. You will run 400 nodes across three regions. Remote.",
     "Tern & Vale is looking for a technical writer in Cork. Send your CV to people@ternvale.example",
     "Wir suchen eine Entwicklerin (m/w/d) in Bremen. Bewerbung an jobs@hafenwerk.example",
     "Buscamos una persona de soporte en Bilbao. Envía tu CV a empleo@riaverde.example",
@@ -65,6 +67,9 @@ NEITHER = [
     "Ищем команду, два разработчика из Томска. tomsk@example.org",
     "Szukamy firmy, dwóch programistów z Gdyni. gd@example.org",
     "Contractor since 2009 | Firmware | Hybrid | Aachen | cont@example.org",
+    "Marlow | Platform engineer | Ghent | full-time | marlow@example.org",
+    "Freed up unexpectedly, so if someone needs a technical editor for a book, say hello.",
+    "Rask & Datter | Translation | Remote | our rates start at 0.10 EUR a word | rask@example.org",
     "Hledám práci, dělám weby. ada@example.org",
 ]
 

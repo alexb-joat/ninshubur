@@ -227,7 +227,7 @@ _AD = re.compile("|".join((
     r"\b(?:we|[A-Z]\w+ (?:is|are))(?:['’]re)?(?: are| is)?(?: now| still| also| currently)? (?:hiring|recruiting)\b(?! managers?\b)|\bstill hiring\b",
     r"\b(?:we|[A-Z]\w+ (?:is|are))(?:['’]re)?(?: are| is)?(?: now| still| also| currently)? (?:looking for|seeking|searching for|need|want|seek)\b"
     + _SOUGHT,
-    r"(?<!that )(?<!who )(?<!body )(?<!anyone )(?<!you )\b(?:seeks|needs)\b" + _SOUGHT,
+    r"(?<!that )(?<!who )(?<!body )(?<!anyone )(?<!meone )(?<!you )\b(?:seeks|needs)\b" + _SOUGHT,
     r"\bhow to apply\b|\bapply (?:at|via)\b|\bapply:|\bclosing date\b",
     r"\(m/w/d\)|\bwir stellen\b.{0,40}\bein\b|\bnous (?:embauchons|recrutons)\b|\bcontratamos\b|\bempresa procura\b|\bassumiamo\b|\bvacature\b",
     r"\b(?:wir suchen|nous (?:cherchons|recherchons)|buscamos|procuramos|cerchiamo|wij zoeken|ищем|шукаємо|тражимо|tražimo|szukamy|poszukujemy)\b"
@@ -241,13 +241,15 @@ _HINTS = tuple(re.compile(p, re.IGNORECASE) for p in (
     r"^hiring\b|\bnow hiring\b(?! managers?\b)|\bvacanc(?:y|ies)\b|\bopen (?:roles?|positions?)\b|\bjob openings?\b|\b" + _TRADE + r" wanted\b(?!\?)",
     r"\bjoin (?:us|our)\b|\bwork with us\b|\bour (?:team|company|startup)\b.{0,60}\bis growing\b", r"\bto apply\b|\bapply (?:by|here|before|on|through|now)\b",
     r"\b(?:send|submit|email|include) (?:us )?(?:your|a|an) (?:short )?(?:cv|r[ée]sum[ée]|letter|application|portfolio)\b", r"\bваканс[иі]я\b",
-    r"\bvisa sponsorship (?:available|offered|possible)\b",
+    r"\bvisa sponsorship (?:available|offered|possible)\b", r"\byou(?:['’]ll| will) (?:be|own|run|build|lead|work|join|design|help|maintain)\b",
+    r"\bsalary\b[^.!?|]{0,20}\d", r"\b" + _TRADE + r" @ \w", r"\bhas (?:an?|two|three|several) (?:[\w-]+ ){0,3}(?:positions?|openings?|roles?|vacancy)\b",
     r"\b(?:wir suchen|nous (?:cherchons|recherchons)|buscamos|procuramos|cerchiamo|wij zoeken|ищем|шукаємо|тражимо|tražimo|szukamy|poszukujemy)\b",
     r"\bbewerbung(?:en)? (?:an|bis|per)\b|\bcandidaturas (?:a|para)\b|\benv[ií]a (?:tu|su)\b|\benvoyez\b.{0,20}\bcv\b|\binviare cv\b|\bрезюме на\b"
     r"|\bнадсилайте\b|\bprijave na\b",
 ))
 # What a company's line of fields has and a person's rarely has. "Full-time" and "Remote" are in both, so they say nothing.
-_POST = re.compile(r"\b(?:visa|sponsor\w*|equity|salary|multiple roles|we|our|on-?site|hybrid|YC [WSF]\d\d|series [a-e]|\d+ people|CDI|somos|мы|ми)\b"
+_POST = re.compile(r"\b(?:roles|interns?(?:hip)?|visa(?! (?:needed|required))|sponsor\w*|equity|salary"
+                   r"|multiple roles|we|our|on-?site|hybrid|YC [WSF]\d\d|series [a-e]|\d+ people|CDI|somos|мы|ми)\b"
                    r"|[$€£]\s?\d|\d\s?k\b|\b(?:EUR|USD|GBP|CHF|NOK)\b", re.IGNORECASE)
 _CVISH = re.compile(r"\b\d+\+? ?(?:years|yrs)\b(?! of exp\w* (?:needed|required))|\b(?:eur|usd|gbp|[$€£])\s?/\s?(?:h|d)"
                     r"|(?:\bper|\ban?|/) ?(?:hour|hr|day)\b|github\.com/|^(?:freelance|contractor)|\bfrom [$€£]?\d+ ?(?:eur|usd|gbp|[$€£])"
@@ -270,7 +272,7 @@ _NEEDS_WORK = re.compile("|".join((
     r"\b(?:looking|searching|hunting) for (?:an?|my|our|the) (?:[\w-]{1,30} ){0,3}?(?:team|company|startup|employer|challenge|workplace|home)\b",
     r"\b(?:was|were|got|been|am|are|is|just) (?:just |recently |all )?(?:cut|let go|made redundant|axed|sacked|unemployed|out of work)\b|\blaid off\b",
     r"\bhir(?:e|ing) (?:me|us|nobody|no one)\b|\bnot hiring\b|\bfor hire\b|\bstay together\b|\bbetween jobs\b",
-    r"\bopen to (?:work|offers|opportunit\w+)\b|\bnotice period\b",
+    r"\bopen to (?:work|offers|opportunit\w+)\b|\bnotice period\b|\bour rates\b|\bwe take on\b",
     r"\b(?:suchen?|busc(?:o|amos)|procur(?:o|amos)|cherch(?:e|ons)|cerc(?:o|hiamo)|zoek(?:en)?|brauchen?|necesit(?:o|amos)|precis(?:o|amos) de"
     r"|ищ(?:у|ем)|шука(?:ю|ємо)|нуж(?:ен|на|но|ны)|потріб(?:ен|на|но)|szuka(?:m|my)|potrzebuj\w{1,3}|traži(?:m|mo)|тражи(?:м|мо)|treba (?:mi|nam))"
     r"\s+(?:\w+\s+){0,2}?(?:" + _WORKWORD + r"|(?:kunden|clientes|clienti|clients|klient|klanten|клиент|клієнт|заказ|замовлен|проект)\w*)|找工作|求职|接外包",
@@ -317,7 +319,10 @@ def sort_comment(text: str | None) -> str:
         return "neither"
     if ad and not one_person:
         return "ad"
-    if (ad or not one_person and (hints or _POST.search(text))) and company_of(text) and not _CVISH.search(text):
+    company = company_of(text)
+    # A company's name comes again in its own post ("Quoin | Developer | Quoin makes ..."); a person's doesn't.
+    again = company and re.search(r"\s" + re.escape(company) + r"\s[a-z]", text[text.index("|"):])
+    if company and (ad or not one_person and (hints or again or _POST.search(text))) and not _CVISH.search(text):
         return "ad"
     if _REQUEST.search(text) and not _HAND.search(text) and not _BOAST.search(text):
         return "request"
