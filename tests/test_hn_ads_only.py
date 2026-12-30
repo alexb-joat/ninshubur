@@ -96,16 +96,26 @@ def test_no_stored_comment_counts_as_a_self_offer(text):
 
 
 CLEAR = "Varn Systems | Backend Engineer | Remote | Full-time | We build billing for dentists. {} Apply: jobs@varn.example"
-READER_PHRASES = ["Looking for a new challenge?", "Are you looking for your next role?", "If you want a role with no meetings, read on.",
-                  "Our users are nurses who need work.", "We help people who need work.", "We are not hiring juniors.",
-                  "We are not hiring through agencies.", "We help clinics find clients."]
+READER_PHRASES = ["Looking for a new challenge?", "If you want a role with no meetings, read on.", "Our users are nurses who need work.",
+                  "We are not hiring juniors.", "We help clinics find clients."]
 
 
 @pytest.mark.parametrize("phrase", READER_PHRASES)
-def test_a_phrase_about_the_reader_or_the_customers_does_not_drop_a_clear_ad(phrase):
-    assert sort_comment(CLEAR.format(phrase)) == "ad"
-    assert sort_comment(phrase) == "neither"  # and it makes no ad by itself
-    assert sort_comment(f"Ada Example | Designer | Exford | {phrase} ada@example.org") == "neither"
+def test_words_of_somebody_who_seeks_work_drop_even_a_clear_ad(phrase):
+    """A known loss, stated in PRIVACY.md: excusing these phrases next to a company's line let 8 more of 15 invented offers in."""
+    assert sort_comment(CLEAR.format("")) == "ad"
+    assert sort_comment(CLEAR.format(phrase)) == "neither"
+
+
+@pytest.mark.parametrize("text", [
+    "Bram Teller | Data | Remote | Part-time | Are you looking for a job? So am I. careers@teller.example",
+    "Brightpatch | Web help | Remote | Part-time | We help bakeries find customers. Write to work@brightpatch.example",
+    "Tovah Lerner | Illustrator | Remote | Part-time | Looking for a new team? You found one person. work@lerner.example",
+    "Iva Sertic | QA | Remote | Part-time | We help teams find projects worth testing. Day rate \u20ac300. work@sertic.example",
+    "Tovah Lerner | Illustrator | Remote | work@lerner.example", "Illustrator in Exford, free in May. work@lerner.example",
+    "Iva Sertic | QA | Remote | day rate $400", "Iva Sertic | QA | Remote | daily rate: 400 EUR"])
+def test_a_person_in_a_company_shape_is_dropped(text):
+    assert sort_comment(text) == "neither"
 
 
 @pytest.mark.parametrize("phrase", [

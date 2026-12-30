@@ -86,13 +86,14 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   the rest); one with a suspicious code snippet also leaves hashes of its address and text, so that it counts
   against its source once. It goes by lists of words in about a dozen languages; a comment in another
   language is mostly dropped, and so is one that leaves a doubt. **This also drops real ads and requests**,
-  above all short ones and those written by one person ("my shop needs ..."). An ad that says "looking for a new
-  challenge?" or "our users need work" is stored only when it also has a company's first line
-  ("Company | Role | ..."), a way to apply or a word of hiring, and terms such as "full-time" or a salary. On
+  above all short ones, those written by one person ("my shop needs ...") and any ad with words that a person
+  who seeks work also uses: "Looking for a new challenge?", "If you want a role ...", "our users are nurses who
+  need work", "we are not hiring juniors", "we help clinics find clients". The two can't be told apart by such
+  words, and then the ad is given up rather than a private person's comment stored. On
   three sets of invented comments (December 2026) it stored 0 of 150 personal offers, and dropped 9 of 35 job
   ads, 4 of 11 requests and 102 of 104 other comments.
   The rule was shaped after an earlier version had been counted on the same sets, and comments written to
-  get past it did: 13 of 36 in the last such try. A person who writes like a company ("Name | Role | City |
+  get past it did: 11 of 36 in the last such try, 17 of 110 in all three. A person who writes like a company ("Name | Role | City |
   Hybrid") is stored as one, with name and address: an offer worded exactly like a company's ad cannot be told
   from it. None of these is a rate for real threads. **Do not count on this to keep people's contacts
   out.**

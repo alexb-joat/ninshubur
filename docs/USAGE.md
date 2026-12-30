@@ -1856,7 +1856,8 @@ address. A board that shows a forgotten person's name in the company's place los
   records not seen for 12 months, snapshots older than 30 days (each source's newest one is kept, however old), quarantine rows older than 90 days and saved
   evaluation pages older than 90 days. This hourly sweep does not delete stored Hacker News comments in which
   a person offers their own work; only `ninshubur sweep`, typed by you, does, or `forget person` for those that name the person. Of new comments only
-  job ads and requests to hire are stored, but some offers get through ([PRIVACY.md](../PRIVACY.md) says how they are told apart and how often that failed).
+  job ads and requests to hire are stored. Some offers get through, and some ads are lost, among them any with words such as "Looking for a new
+  challenge?", "we are not hiring juniors" or "we help clinics find clients" ([PRIVACY.md](../PRIVACY.md) says how they are told apart and how often that failed).
   `ninshubur sweep --dry-run` lists them and the number of rows without deleting; `ninshubur sweep` asks, then deletes.
   The numbers are policy `retention`; your `~/.ninshubur/policy.yaml` can shorten them, never lengthen.
   A shorter `months` reaches a stored person record only when that person is seen again.

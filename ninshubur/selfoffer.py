@@ -216,7 +216,7 @@ def is_self_offer(text: str | None) -> bool:
 
 # --- which comments are stored at all ----------------------------------------------------------------------------------------
 # Below, the question is turned round: a comment stays only when it is clearly a company's job ad or a request to hire.
-_WORKBOX = (r"(?:jobs?|careers?|hiring|hr|rh|talento?|recruit\w{0,9}|recrut\w{0,9}|apply|people|team|work|bewerbung\w{0,2}|karriere"
+_WORKBOX = (r"(?:jobs?|careers?|hiring|hr|rh|talento?|recruit\w{0,9}|recrut\w{0,9}|apply|people|team|bewerbung\w{0,2}|karriere"
             r"|empleo|vagas|praca|posao|lavoro|kariera|interns?|join)")
 _TRADE = (r"(?:(?:engineer|developer|designer|programmer|artist|manager|analyst|technician|writer|tester|scientist|administrator|architect|editor"
           r"|recruiter|nurse|welder|plumber|accountant)s?\b(?!['’])|(?:entwickler|ingenieur|programmier|développeu|ingénieur|desarrollador|programador"
@@ -256,6 +256,7 @@ _POST = re.compile(r"\b(?:roles|interns?(?:hip)?|visa(?! (?:needed|required))|sp
                    r"|[$€£]\s?\d|\d\s?k\b|\b(?:EUR|USD|GBP|CHF|NOK)\b", re.IGNORECASE)
 _CVISH = re.compile(r"\b\d+\+? ?(?:years|yrs)\b(?! of exp\w* (?:needed|required))|\b(?:eur|usd|gbp|[$€£])\s?/\s?(?:h|d)"
                     r"|(?:\d|[$€£]|\b(?:eur|usd|gbp)) ?(?:(?:p ?)?/ ?(?:h|d|std|ч)\b|p\.?h\b|hourly\b|daily\b)"
+                    r"|\b(?:day|daily|hourly) rate\b"
                     r"|(?:\bper|\ban?|/) ?(?:hour|hr|day)\b|github\.com/|^(?:freelance|contractor)|\bfrom [$€£]?\d+ ?(?:eur|usd|gbp|[$€£])"
                     r"|\b(?:r[ée]sum[ée]|portfolio|cv)\s*:", re.IGNORECASE)
 # One person may write this and still speak for a company.
@@ -281,20 +282,6 @@ _NEEDS_WORK = re.compile("|".join((
     r"|ищ(?:у|ем)|шука(?:ю|ємо)|нуж(?:ен|на|но|ны)|потріб(?:ен|на|но)|szuka(?:m|my)|potrzebuj\w{1,3}|traži(?:m|mo)|тражи(?:м|мо)|treba (?:mi|nam))"
     r"\s+(?:\w+\s+){0,2}?(?:" + _WORKWORD + r"|(?:kunden|clientes|clienti|clients|klient|klanten|клиент|клієнт|заказ|замовлен|проект)\w*)|找工作|求职|接外包",
 )), re.IGNORECASE)
-_WORK = r"(?:(?:new|more|better|good|steady) )?(?:work|jobs?|clients?|customers|projects?|roles?|gigs?)\b"
-# The same words about the reader or a company's customers. They are left out only where the rest of the text is a clear ad.
-_NOT_OURS = re.compile("|".join((
-    r"\b(?:are you )?(?:looking|searching|hunting) for (?:an?|your|the) (?:(?:new|next|fresh|better) )?(?:challenge|role|job|position|opportunity|team)\?",
-    r"\bif you(?:['’]re| are)? (?:want|need|seek|seeking|looking for|searching for) (?:an?|your) (?:[\w-]{1,30} ){0,3}?(?:role|job|position|challenge)\b",
-    r"\bour (?:users|customers|clients|members|candidates) are [^.!?|,;:]{0,30}?\b(?:who|that) (?:need|want|seek) " + _WORK,
-    r"\bwe help (?!us\b|me\b|ourselves\b)(?:[\w-]{1,30} ){1,3}?(?:(?:who|that) (?:need|want|seek)|(?:to )?find) " + _WORK,
-    r"\bnot hiring (?:juniors?|interns?|freelancers|contractors|agencies|(?:through|via) (?:agencies|recruiters))\b",
-)), re.IGNORECASE)
-# Clear is: a company's first line, a sign that only somebody who hires writes, and one of a post's terms.
-_TERMS = re.compile(r"\b(?:full|part)[- ]?time\b|\bon-?site\b|\bhybrid\b|\bequity\b|\bsalary\b|[$€£]\s?\d|\d\s?k\b", re.IGNORECASE)
-# Even then not where somebody may be selling their own hands.
-_SELLS = re.compile(r"\bfreelanc\w*|\b(?:duo|trio|pair|couple|founders)\b|\bbe hired\b|\bhire (?:us|me)\b|\b(?:two|three) of us\b"
-                    r"|\b(?:available|free) (?:from|in|now|immediately)\b|\bsame here\b|\bso (?:are|do) we\b", re.IGNORECASE)
 _NO_JOB = r"(?!.{0,30}\b(?:job|role|position|work|gig|internship|opportunity|mentor|seat|team|company|startup|boss|manager|employer)\b|.{0,30}['’]s\b)"
 _REQUEST = re.compile("|".join((
     r"\bseeking\s+freelancers?\b",
@@ -333,14 +320,11 @@ def sort_comment(text: str | None) -> str:
     offer = offer_words(text)
     if offer and not (ad and not one_person and _OWN.fullmatch(offer)):  # a bare address says nothing against a clear ad
         return "neither"
-    company = company_of(text)
-    if _NEEDS_WORK.search(text):
-        rest = _NOT_OURS.sub(" ", text)
-        clear = company and not one_person and _AD.search(rest) and _TERMS.search(rest)
-        if not clear or _NEEDS_WORK.search(rest) or _SELLS.search(text) or _CVISH.search(text):
-            return "neither"
+    if _NEEDS_WORK.search(text):  # also where they are said of the reader or a customer: the two can't be told apart
+        return "neither"
     if ad and not one_person:
         return "ad"
+    company = company_of(text)
     # A company's name comes again in its own post ("Quoin | Developer | Quoin makes ..."); a person's doesn't.
     again = company and re.search(r"\s" + re.escape(company) + r"\s[a-z]", text[text.index("|"):])
     if company and (ad or not one_person and (hints or again or _POST.search(text))) and not _CVISH.search(text):
