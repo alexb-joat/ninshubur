@@ -79,18 +79,26 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   the address to reply to, and also any question or reply in those threads. If a person wrote an e-mail
   address, a phone number, a home address or a date of birth, it is stored too. A job posting can name a
   recruiter. These texts have no 12-month limit.
-- **A comment recognised as a person offering their own work is not stored. The filter misses many.** It
+- **A comment recognised as a person offering their own work is not stored. The filter misses some.** It
   looks for a Hacker News comment in which someone offers themselves, their team or their agency. One it
   recognises is dropped before anything is written: no text, no username, no board link. Only a count goes to
-  `logs/policy.jsonl`. It goes by three kinds of English wording: "SEEKING WORK" at the head of the comment
-  (or in capitals before a "|"); the "Who wants to be hired?" form lines "Willing to relocate:" or
-  "Résumé/CV:"; and first-person phrases such as "I'm looking for a role", "I'm available for freelance
-  work", "hire me". A comment shaped like a job post ("Company | Role | ...") is judged by the header and,
-  only when it has no hiring words, by "I am ..." phrases. A company's post that only mentions those words is
-  usually kept. **Do not count on this to keep people's contacts out.** In two tests on 26 December 2026 with
-  invented comments, 22 of 30 personal ones were kept in one and only 4 of 20 were recognised in the other;
-  neither is a rate for real threads. What it misses is stored like any comment. It can also take a comment
-  for a self-offer that is none; a new one is then not stored.
+  `logs/policy.jsonl`. It goes by English wording: "SEEKING WORK" at the head of the comment (or in capitals
+  before a "|"); the lines of the "Who wants to be hired?" form, such as "Willing to relocate:"; and phrases
+  such as "I'm looking for a role", "available for freelance work", "hire me", "my wife is looking for a job".
+  In a comment with no word of someone who hires, an email address or a phone number is enough, unless the
+  comment says "we" or looks for somebody. Anyone's address counts, not only the writer's, and most runs of
+  nine or more digits, spaces and dashes count as a phone number, an arXiv number for example. An address
+  written as "name [at] site" is missed, and a contact in a comment that also says "we" or "salary" is mostly
+  kept. A comment shaped like a job post ("Company | Role | ...") is judged by fewer of these. **Do not count
+  on this to keep people's contacts out.** It was tested in December 2026 on three sets of invented comments.
+  In the author's set it kept 6 of 60 personal offers, half of them from small teams, and dropped 3 of 60
+  harmless comments, one of them a company's job post. In a second reader's set it kept 22 of 60 offers and
+  dropped 9 of 60 harmless comments. In a third set, written by a reader who had not seen the filter, it kept
+  14 of 30 offers and dropped 6 of 30 harmless comments; this was measured after two changes that the same
+  reader had asked for (before them it kept 15 and dropped 6). None of these is a rate for real threads. **An
+  offer in another language than English passes unless it holds an email address or a phone number**, and even
+  then it can be missed. What it misses is stored like any comment. It can also take a comment for a
+  self-offer that is none; a new one is then not stored.
 - **Recognised comments that are already stored are kept until you delete them.** The hourly sweep never
   does. A later fetch does not update them, so an edit their author makes does not reach your copy.
   `ninshubur status` and `ninshubur run` count them. `ninshubur sweep --dry-run` lists them, the words that

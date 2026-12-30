@@ -7,7 +7,9 @@ Such a comment is not stored at all (``ingest``). Ones stored before are removed
 is chosen over redacting because nothing here reads them, and no pattern finds a name or a home address in running text.
 
 The patterns are English and follow the threads' own habits: the "SEEKING WORK" header, the "Who wants to be hired?" form,
-and a few first-person phrases. A self-offer worded another way is kept. A company's post that only mentions the words
+and first-person phrases. Then, only in a text without a word of someone who hires, wider wordings, and the writer's own
+address or number in a comment that says no "we" (this can drop a harmless reply that gives an address: missing a person is
+the worse mistake). A self-offer worded another way, or in another language without an address, is kept. A company's post that only mentions the words
 ("no SEEKING WORK replies") is not one, and a post shaped "Company | Role | ..." is judged by the
 "SEEKING WORK" header and, when it has no hiring words, by "I am ..." phrases.
 """
@@ -16,10 +18,11 @@ from __future__ import annotations
 import re
 
 # A request for freelancers: demand, whatever it says further on.
-_WANTED = re.compile(r"^[\W_]*seeking\s*-?\s*freelancers?\b", re.IGNORECASE)
+_WANTED = re.compile(r"^(?:[^|]{0,60}\|)?[\W_]*seeking\s*-?\s*freelancers?\b", re.IGNORECASE)
 # "SEEKING WORK" opens the comment, or follows a separator near its start ("Remote | SEEKING WORK"). Elsewhere it is a mention.
-_SEEKING = r"seeking\s*-?\s*(?:(?:freelance|contract|remote|part[- ]time)\s+)?(?:work|gigs)(?![\w-])(?!\s+(?:authori[sz]ation|visa|permit|samples?))"
-_HEADER = re.compile(r"^(?:[\W_]*|[^.!?]{0,60}?[|/\-–—:\])]\s*\**)" + _SEEKING, re.IGNORECASE)
+_SEEKING = (r"seeking\s*-?\s*(?:(?:a|freelance|contract|remote|full[- ]time|part[- ]time)\s+){0,2}"
+            r"(?:work|gigs|jobs?|projects|employment)(?![\w-])(?!\s+(?:authori[sz]ation|visa|permit|samples?))")
+_HEADER = re.compile(r"^(?:[\W_]*|.{0,60}?[|/\-–—:\]).!?]\s*\**)" + _SEEKING, re.IGNORECASE)
 # The header in capitals with its field separator, wherever it stands ("We are a small shop. SEEKING WORK | React").
 _BAR = re.compile(r"\bSEEKING\s+WORK\s*\|")
 # The two lines of the "Who wants to be hired?" form that a job post does not have.
@@ -35,13 +38,14 @@ _PHRASES = (
     _I + r"(?:(?:a|an)\s+[\w /+-]{1,40}?\s+)?(?:looking\s+for|searching\s+for|seeking)\s+(?:(?:a|an|my\s+next)\s+)?"
     r"(?:(?:new|junior|senior|full[- ]time|part[- ]time|remote|contract|freelance|entry[- ]level)\s+)*"
     r"(?:job|role|position|work|opportunit(?:y|ies)|gigs?|projects?|clients|internship)\b"
-    r"(?!\s+(?:manager|lead|owner|engineer|developer|designer|partner|samples?))",
+    r"(?!\s+(?:manager|lead|owner|engineer|developer|designer|partner|samples?|descriptions?|done)|-life)",
     _I + r"(?:(?:a|an)\s+[\w /+-]{1,40}?\s+)?(?:looking\s+for|searching\s+for|seeking)\s+"
     r"(?:(?:a|an|my\s+next)\s+" + _FREE + r"{0,3}?(?:job|role|position)"
     r"|(?:remote|contract|freelance|full[- ]time|part[- ]time)\s+" + _FREE + r"{0,2}?(?:work|job|role|position))\b"
-    r"(?!\s+(?:manager|lead|owner|engineer|developer|designer|partner|samples?))",
-    _I + r"(?:available\s+(?:for\s+(?:hire|work|freelance|contract|projects|new\s+(?:projects|work|clients|contracts|roles))|immediately)"
-    r"|open\s+to\s+(?:new\s+)?(?:opportunit(?:y|ies)|work|roles|offers|positions))",
+    r"(?!\s+(?:manager|lead|owner|engineer|developer|designer|partner|samples?|descriptions?|done)|-life)",
+    _I + r"(?:available\s+(?:for\s+(?:hire|work|freelance|contract|projects|new\s+(?:projects|work|clients|contracts|roles))"
+    r"|immediately(?!\s+for\s+(?:a\s+)?(?:calls?|chats?|questions|interviews?)\b))"
+    r"|open\s+to\s+(?:new\s+)?(?:opportunit(?:y|ies)|work(?!\s+(?:permits?|visas?)\b)|roles|offers|positions))",
 )
 # Phrases that a company's post can hold without offering anyone: not applied to the "Company | Role" shape.
 _LOOSE = (
@@ -51,6 +55,131 @@ _LOOSE = (
 )
 _SINGULAR = re.compile("|".join(_PHRASES), re.IGNORECASE)      # "I am ...": a person speaking
 _ANY = re.compile("|".join(_LOOSE), re.IGNORECASE)
+
+# Words of someone who hires. Where one stands, none of the wider patterns below is tried: a company's post holds many of them.
+_EMPLOYER = re.compile(
+    r"\b(?:we|i)(?:['’]re|['’]m|\s+are|\s+am)?\s+(?:\w+\s+)?(?:hiring|need|recruiting)\b"
+    r"|(?<!\banyone )(?<!\banybody )\bhiring\b(?!\s+(?:managers?|threads?))|\bbudget\b|\bsalary\b"
+    r"|\b(?:your|include\s+an?)\s+(?:\w+\s+)?(?:cv|r[ée]sum[ée]|portfolio|rates?)\b|\b(?:cv|r[ée]sum[ée]|portfolio)\s+(?:to\b|required)"
+    r"|\bthe\s+(?:application|team|post|company|form)\b|^role\s*:|\bpaid\b|\bwork\s+(?:to\s+be\s+)?done\b|\bwho\s+can\b|\b(?:is\s+)?any(?:one|body)\s+available\b"
+    r"|\b(?:need|want|looking\s+for)\s+(?:some\s+)?(?:help|to\s+(?:bring\s+in|hire))\b|\bopenings?\s*:|\bgrowing\s+the\s+team\b"
+    r"|\b(?:company|job|salary)\s*:|\b(?:jobs|careers|hiring|hr|talent|apply)@|/(?:careers|jobs)\b|\bapply\s*(?::|here\b|at\b|via\b)"
+    r"|\b(?:looking\s+for|seeking|searching\s+for|needs?)\s+(?:an?|two|three|another|some|experienced)\s+(?:[\w+#./-]+\s+){0,4}?"
+    r"(?:(?:developer|engineer|designer|writer|editor|marketer|contractor|freelancer|manager|analyst|intern|agency)s?\b"
+    r"(?!\s+(?:job|role|position|internship|work|gig))|person\b)"
+    r"|\b(?:someone|somebody|people)\s+(?:who|to|with|available|open)\b|\bjoin\s+(?:us|our)\b|\bopen\s+(?:roles|positions?)\b", re.IGNORECASE)
+# Numbers that are no phone number. Each shape is kept narrow: a phone number taken for a date is stored with the comment.
+_MONTH, _DAY, _YEAR = r"(?:1[0-2]|0?[1-9])", r"(?:3[01]|[12]\d|0?[1-9])", r"(?:19|20)\d\d"
+_OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+_DASH = "[-\u2010-\u2015\u2212]"  # the hyphen, the longer dashes and the minus sign
+_SEP = "[-./\u2010-\u2015\u2212]"
+_TO = " ?" + _DASH + " ?"
+_NOT_PHONE = "|".join((
+    _YEAR + _TO + _MONTH + "(?:" + _TO + _DAY + r")?(?!\d|" + _DASH + r"\d)",      # 2026-11-03, 2026-11
+    _DAY + _SEP + _DAY + _SEP + _YEAR + r"(?!\d|[.-]\d| \d{3})",                  # 03.11.2026, 11-03-2026, 03/11/2026
+    _DAY + "/" + _DAY + r"(?!\d|(?:[ .-]\d\d){3})",                               # 11/29; 06/12 34 56 78 is a phone number
+    r"(?:" + _MONTH + "/" + _YEAR + "|" + _YEAR + r"/(?:\d\d){1,2}|" + _YEAR + r"/\d)(?!\d)",  # 11/2026, 2026/11/03, 2025/26
+    _YEAR + _TO + _YEAR + r"(?!\d|" + _DASH + r"\d)",                             # 2009 - 2014
+    r"[1-9]\d\d0" + _TO + r"[1-9]\d{2,3}0(?!\d|" + _DASH + r"\d| \d{3})",          # 1200 - 1500
+    r"[1-9]\d0" + _TO + r"[1-9]\d{1,3}0 ?(?:[€$£]|(?:a|per|eur|usd|euros?|dollars?)\b)",  # 800 - 1200 a month
+    r"(?:[1-9]\d{0,2} )?000" + _TO + r"[1-9]\d{0,2} 000(?!\d|[ .-]\d)",           # 90 000 - 120 000
+    r"[1-9]\d{0,3}(?: \d{3})? ?[\u2013\u2014] ?[1-9]\d{0,3}(?: \d{3})?(?!\d|[ ()./\u2010-\u2015-]\d)",  # pages 1234-1257 with a long dash
+    r"(?!\d\d(?:\.\d\d){3})" + _OCTET + r"(?:\." + _OCTET + r"){3}(?!\.?\d)",      # 192.168.100.200; 01.61.49.60.00 and 55.50.10.71 are phone numbers
+    r"97[89]-?(?:\d-?){9}\d(?!\d|-\d)",                                        # an ISBN of 13 digits
+))
+# A phone number: nine or more digits and separators, from the first digit of its group on ("Tel-555-010-0171" too).
+# A small number just before a date or a range ("COVID-19 2020 - 2021") doesn't make it one. One slash may follow the area
+# code ("0171/3920 417"): at least five digits come after it, seven when the code has neither a zero nor a plus in front.
+_PHONE = (r"(?<!\w)(?<!\d[-.\u2010-\u2015\u2212])(?<!\d/\d/)(?<!\d/\d\d/)(?!\(?(?:\d{1,2} )?(?:" + _NOT_PHONE + r"))"
+          r"(?:(?:\+\d|\(?\d)[\d ().\u2010-\u2015\u2212-]{7,18}\d"
+          r"|(?:(?:\+\d[\d ()-]{1,9}|\(?0[\d ()]{1,9}) ?/ ?\d\d(?:[ .\u2010-\u2015\u2212-]{0,3}\d){3,9}"
+          r"|\(?[1-9]\d{1,4}\)? ?/ ?\d\d(?:[ .\u2010-\u2015\u2212-]{0,3}\d){5,9}))")
+# A way to reach the writer: an address, a phone number, a page of their work, "email in profile".
+_CONTACT = re.compile(r"[\w.+-]{1,64}@[\w-]{1,64}\.\w|" + _PHONE + r"|\b(?:in|on)\s+(?:my\s+)?(?:profile|bio)\b"
+                      r"|\b(?:dm|pm|e-?mail|message|contact|write(?:\s+to)?)\s+me\b"
+                      r"|\b(?:portfolio|r[ée]sum[ée]|cv|samples|github|site|reel)\b[^.!?]{0,20}?[\w-]{1,64}\.\w{2,}|https?://", re.IGNORECASE)
+# The writer's own address or number. In a comment that has one, no "we", nothing sought and no word of someone who hires, it is taken for an offer.
+_OWN = re.compile(r"[\w.+-]{1,64}@[\w-]{1,64}\.\w+|" + _PHONE + r"|\b(?:e-?mail|contact)\s+(?:is\s+)?in\s+(?:my\s+)?(?:profile|bio)\b", re.IGNORECASE)
+# Somebody else is sought: "Tamarisk Labs seeks a Go engineer", but not "seeks work as an engineer".
+_SEEKS = (r"\bseeks\s+(?:(?!(?:to|as|for|in|with|at|on|work|jobs?|roles?|positions?|gigs?|contracts?)\b)[\w+#./-]{1,40}\s+){0,5}?"
+          r"(?:developer|engineer|designer|writer|editor|marketer|contractor|freelancer|manager|analyst|intern)s?\b"
+          r"(?!\s+(?:jobs?|roles?|positions?|internships?|work|gigs?|contracts?)\b)")
+_NOT_OWN = re.compile(_SEEKS + r"|\b(?:we|our|us)\b|\b(?:looking|searching)\s+for\s+an?\s+(?!few\b|(?:[\w-]+\s+)?(?:team|company|startup)\b)", re.IGNORECASE)
+# Where such a phrase starts: a sentence, a field, "I am", "and am".
+_S = (r"(?:^|[.!?|:;,)\]*–—-]\s*|\bI(?:['’]m|\s+am)\s+|\b(?:and|but|now)\s+(?:I(?:['’]m|\s+am)\s+|am\s+)?)"
+      r"(?:(?:currently|actively|now|also|still)\s+)?")
+_JOB = (r"(?:(?!(?:for|to|who|in|on|with|of|at|and|or|you|your)\b)[\w+#/-]+\s+){0,5}?"
+        r"(?:jobs?|roles?|positions?|work|gigs?|opportunit(?:y|ies)|internships?|employment|contracts?|challenge)\b"
+        r"(?![-\w]|\s*\?|\s+(?:descriptions?|permits?|visas?|samples?|manager|lead|owner|engineer|developer|designer|partner|done|in\s+this\s+market|should|is|was|can)\b)")
+_WHO = (r"\b(?:my|a)\s+(?:\w+\s+)?"
+        r"(?:friend|brother|sister|wife|husband|partner|son|daughter|cousin|colleague|teammate|flatmate)\b")
+# Wordings that say it by themselves.
+_WIDE = re.compile("|".join((
+    _S + r"(?:looking|searching|hunting|on\s+the\s+lookout|hoping)\s+for\s+" + _JOB,
+    r"\bI(?:['’]m|\s+am)\s+an?\s+(?:[\w/+-]+\s+){1,4}?(?:looking|searching)\s+for\s+" + _JOB,
+    _S + r"(?:(?!(?:people|those|anyone|everyone|folks|candidates|no|not|any|and|for)\b)[\w-]{1,40}\s+){0,3}seeking\s+" + _JOB,
+    _S + r"(?:looking|hoping|keen)\s+to\s+(?:join|land|find|get|switch|move)\s+(?:an?|my|some|from|into)\b",
+    _S + r"(?:interviewing\b|ready\s+to\s+(?:work|start)\b|would\s+like\s+(?:an?\s+)" + _JOB + ")",
+    r"\bI(?:['’]d|\s+would)?\s+(?:love|like|want|hope)\s+to\s+(?:join|work\s+(?:with|for|at))\s+(?:an?|your)\b",
+    r"\bI(?:['’]d|\s+would)?\s+(?:love|like|want|hope)\s+to\s+(?:find|land|get)\s+" + _JOB,
+    r"\bI(?:['’]d|\s+would)?\s+(?:love|like|want)\s+to\s+apply\b|\bI(?:['’]d|\s+would)\s+be\s+an?\s+(?:great|good|perfect|strong)\s+fit\b",
+    r"\bI(?:['’]m|\s+am)\s+(?:very\s+)?interested\s+in\s+(?:this|the|your)\s+(?:[\w-]+\s+){0,3}?(?:position|role|job)\b(?![^.!?]*\?)",
+    _S + r"(?:open|available|free)\s+(?:to|for)\s+(?:(?:new|any|some)\s+)?(?:(?:full|part)[- ]time|contracts?|contracting|freelance|freelancing|consulting"
+         r"|hire|work|projects|roles)\b(?!\s+(?:permits?|visas?|around))",
+    _S + r"(?:available|free)\s+(?:now|immediately|from|starting)\b(?!\s*:|\s+for\s+(?:a\s+)?(?:calls?|chats?|questions|interviews?)\b)",
+    r"\bI\s+(?:can|could)\s+take\s+on\b|" + _S + r"(?:accepting|taking(?:\s+on)?|booking)\s+(?:new\s+|more\s+)?(?:clients?|projects?|contracts?|work)\b",
+    r"\bhire\s+me\b(?![-\w])",
+    r"\bwe\s+have\s+(?:[\w-]+\s+){1,4}?(?:developers?|engineers?|designers?)\s+(?:available|free)\b",
+    _WHO + r"(?:['’]s|\s+is|\s+needs)\b[^.!?|]{0,40}?\b(?:looking\s+for|seeking|available|a\s+job|work)\b",
+    r"\bfor\s+a\s+friend\b[^|]{0,60}?\bneeds\s+(?:a\s+job|work)\b",
+)), re.IGNORECASE)
+# Wordings that are an offer only beside a way to reach the writer.
+_PITCH = re.compile("|".join((
+    r"\b(?:we|studio|agency|shop|consultancy|team)\b[^.!?|]{0,40}?\b(?:available\s+for|looking\s+for|taking\s+on|open\s+to)\s+"
+    r"(?:(?:an?|our|new|more|next|web|other)\s+){1,3}(?:clients?|projects?|work)\b",
+    r"\bI\s+(?:also\s+)?(?:do|build|make|write|design|develop|offer|freelance|consult|speciali[sz]e)\b",
+    r"\bI(?:['’]ve|\s+have)\s+(?:been\s+)?[^.!?|]{0,40}?\b(?:years?|decade|spare\s+time|capacity|hours)\b",
+    r"\b(?:I(?:['’]m|\s+am)\s+an?\s+|^)(?:[\w-]+\s+)?freelancer?\b",
+    r"\b(?:my|here(?:['’]s|\s+is)\s+my)\s+(?:cv|r[ée]sum[ée]|portfolio|rates?|hourly\s+rate)\b",
+    r"\bif\s+(?:you|any(?:one|body))\s+(?:needs?|have|has)\s+(?:a\s+hand|help|an?\s+|(?:contract|freelance)\b)",
+    r"^need\b[^.!?]{0,60}\?\s*(?:I|we)\b", r"\bcontact\s+me\s+for\s+any\b",
+    r"\b(?:unemployed|laid\s+off|let\s+go|between\s+jobs)\b",
+)), re.IGNORECASE)
+# The same, in two parts with any distance between them, but no "|". Apart, so that a long comment is read once and not once per word.
+_FAR = tuple((re.compile(a, re.IGNORECASE), re.compile(b, re.IGNORECASE)) for a, b in (
+    (r"\bI(?:['’]ve|\s+have)?\s+(?:just\s+)?applied\b", r"\b(?:name|phone|number)\b"),
+    (r"\b(?:agency|consultancy|studio|dev\s+shop)\b", r"\bwe\s+(?:do|build|make|design)\b"),
+    (r"\bwe\s+(?:do|build|make|design|help)\b", r"\b(?:for\s+(?:startups|clients)|if\s+you\s+have\s+a\s+project)\b"),
+))
+_FIELD = r"\b(?:%s)\s*(?:[:?]|\s-\s)"
+_CV_FORM = tuple(re.compile(_FIELD % f, re.IGNORECASE) for f in (
+    r"location|where|based\s+in", r"remote", r"(?:willing\s+to\s+)?relocat(?:e|ion)|r[ée]sum[ée](?:\s*/\s*cv)?|cv"))
+
+
+def _far(text: str) -> str | None:
+    for part in text.split("|"):
+        for first, then in _FAR:
+            if (a := first.search(part)) and (b := then.search(part, a.end())):
+                return part[a.start():b.end()]
+    return None
+
+
+def _wide(text: str, company: bool) -> str | None:
+    """The wider wordings, tried on a text without a hiring word. A "Company | Role | ..." post is not judged by its pitch."""
+    if _EMPLOYER.search(text):
+        return None
+    if all(rx.search(text) for rx in _CV_FORM):
+        return _CV_FORM[2].search(text).group(0)
+    if m := _WIDE.search(text):
+        return m.group(0)
+    if company or not _CONTACT.search(text):
+        return None
+    if m := _PITCH.search(text):
+        return m.group(0)
+    if far := _far(text):
+        return far
+    m = None if _NOT_OWN.search(text) else _OWN.search(text)
+    return m.group(0) if m else None
 
 
 def _patterns(text: str) -> tuple[re.Pattern, ...]:
@@ -72,6 +201,9 @@ def offer_words(text: str | None) -> str | None:
     for rx in _patterns(text):
         if m := rx.search(text):
             return " ".join(m.group(0).split()).strip(" |*")
+    from .adapters.hn import company_of
+    if words := _wide(text, bool(company_of(text))):
+        return " ".join(words.split()).strip(" |*.,;:!?-–—)]")
     return None
 
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 import pytest
 
@@ -36,6 +37,19 @@ OFFERS = [
     "We are a boutique studio and we're available for new projects. s@example.io",
     "I am searching for an internship in data science.",
     "SEEKING WORK | SEO consultant | EU",
+    # wordings the first patterns missed, one of each kind
+    "St. Louis, MO. Seeking freelance work. nell@example.org",
+    "Location: Bristol Remote: yes Relocation: open Technologies: C++ Resume: hugh.example/r.pdf Email: hugh@example.com",
+    "I'm a student looking for a summer internship in embedded systems.",
+    "Available for freelance work. Motion design and video.",
+    "I do logo and icon design. Portfolio: tinyfoxmark.example, email hey@tinyfoxmark.example",
+    "I'm interested in this position. My email is femi.a@example.org",
+    "Our studio is looking for new clients. Branding and web. hi@fernandflint.example",
+    "My wife is looking for a job in UX research. Her email: noor.v@example.org",
+    "Product designer | Remote | Open to work | Portfolio: signe.example",
+    "Senior Vue developer. 10+ years. EU time zone. bogdan@example.org",
+    "Is this role open to someone in Peru? I've got ten years of .NET. inti@example.com",
+    "I'm between contracts and can start on Monday. SRE. 555 010 0171",
 ]
 NOT_OFFERS = [
     "Acme Inc | SDR | Remote | jobs@acme.example",
@@ -51,6 +65,41 @@ NOT_OFFERS = [
     "Fir | SRE | Location: Rome Remote: no Send your CV: fir@fir.example",
     "I'm looking for a contract developer for three weeks.",
     "Our team is hiring, and I'm happy to answer questions.",
+    "I'm looking for a role description, the link only shows the company page.",
+    "I'm looking for work-life balance, and most posts don't mention it.",
+    "I am open to work permits questions, but ask our HR team first.",
+    "Yarrow | Developer | Remote I'm available immediately for calls with candidates. tess@yarrow.example",
+    "Onyx | SEEKING FREELANCER | I'm looking for remote contract work to be done on our API. dev@onyxmill.example",
+    "People seeking work should post in the other thread.",
+    "Hi, I'm Dev, engineering lead at Pikework. We're looking for a senior Elixir engineer. Write to dev@pikework.example",
+    "I'm looking for freelance work done on my garden app, iOS. Contact: gus@example.net",
+    "I've been here for two years. Ask me anything about the team: lin@linnet.example",
+    "Role: Go developer Location: Madrid Remote: yes, in Spain Relocation: yes Contact: go@almenara.example",
+    # numbers that are no phone number: a date range, a year range, a price range, an IP address
+    "The outage lasted from 2026-11-03 to 2026-11-05 and nobody noticed.",
+    "I lived there 2009 - 2014 and the trams ran all night.",
+    "Rent there is 1200 - 1500 a month these days.",
+    "Try 192.168.100.200 in the browser, the router answers there.",
+    "The router (192.168.100.200) answers there.",
+    "I lived there (2009 - 2014) and the trams ran all night.",
+    "The outage lasted 03.11.2026 - 05.11.2026 and nobody noticed.",
+    "Nobody noticed the outage of 03-11-2026.",
+    "Rent there is 800 - 1200 a month these days.",
+    "The old town had 90 000 - 120 000 visitors.",
+    "The book is ISBN-13 978-0-00-000000-2 and still in print.",
+    "The trams stopped for COVID-19 2020 - 2021 and came back.",
+    # a slash or a longer dash in a date, a season, a range
+    "The outage lasted 03/11/2026 - 05/11/2026 and nobody noticed.",
+    "The outage lasted 2026/11/03 - 2026/11/05 and nobody noticed.",
+    "The fair ran 11/29 - 12/03 and nobody noticed.",
+    "They played there in 2025/26 2026/27 as well.",
+    "The rule held 01/2026 - 03/2027 and then went.",
+    "I lived there 2009 \u2013 2014 and the trams ran all night.",
+    "The part on pages 1234\u20131257 is the best one.",
+    "Rent there is 1 200 \u2013 1 500 a month these days.",
+    # a company that seeks somebody
+    "Tamarisk Labs seeks a Go engineer in Berlin, mail sam@example.org",
+    "Tamarisk Labs seeks experienced backend developers in Berlin, mail sam@example.org",
 ]
 OFFER = "SEEKING WORK | Location: 9 Invented Street, Exford | born 1988 | ada.quillon@example.org | +1 555 010 0100 | Ada Quillon"
 POST = "Acme Inc | Sales Development Representative | Lisbon | Apply: jobs@acme.example"
@@ -65,6 +114,48 @@ def test_a_self_offer_is_recognised(text):
 @pytest.mark.parametrize("text", NOT_OFFERS)
 def test_a_post_or_reply_is_not_a_self_offer(text):
     assert not is_self_offer(text)
+
+
+@pytest.mark.parametrize("number", ["+1 555 010 0171", "(555) 010-0171", "555-010-0171", "555.010.0171", "+44 20 7946 0000", "5550100171",
+                                    "01.61.49.60.00", "55.50.10.71", "0161-496-0000", "Tel-555-010-0171", "Tel.0161 496 0000", "-555 010 0171",
+                                    "978-555-0171", "5501-0171", "1800-120 300", "Tel-01 61 49 60 00",
+                                    "0171/3920 417", "0171/3920417", "0171 / 39 20 417", "064/555-017", "+381 64/555-0171", "+49 (0)171/3920417",
+                                    "(0171)/3920417", "06/12 34 56 78", "555/010-0171",
+                                    "0171\u20133920417", "555\u2011010\u20110171", "555\u2212010\u22120171"])
+def test_a_phone_number_still_marks_a_self_offer(number):
+    assert is_self_offer(f"SRE, ten years, can start on Monday. {number}")
+
+
+@pytest.mark.parametrize("words", ["seeks on-site work", "seeks work as a designer", "seeks an engineer role", "seeks a new job as an editor",
+                                   "seeks to work as a developer", "seeks full-time remote work", "ready for on-site or remote", "prefers onsite"])
+def test_a_person_who_seeks_work_is_still_a_self_offer(words):
+    assert is_self_offer(f"Go engineer, ten years in Exford, {words}. ada@example.org")
+
+
+@pytest.mark.parametrize("words", ["we do ", "we build ", "agency ", "I applied "])
+def test_repeated_pitch_words_are_judged_quickly(words):
+    """The filter sees a comment before it is cut to 4,000 characters. 20,000 of these took 0.6 to 1.4 s."""
+    text = "ada@example.org " + words * (20000 // len(words))
+    took = []
+    for _ in range(3):
+        start = time.process_time()
+        is_self_offer(text)
+        took.append(time.process_time() - start)
+    assert min(took) < 0.3
+
+
+def test_pitch_words_far_apart_still_mark_a_self_offer():
+    assert is_self_offer("We build small sites. " + "Trams run here all night. " * 60 + "All of it for startups. ada@example.org")
+
+
+def test_a_long_run_of_dashes_is_judged_quickly():
+    """4,000 characters is the most a stored comment holds. This run took over 200 ms, so a page of 200 such comments took 43 s."""
+    took = []
+    for _ in range(5):
+        start = time.process_time()
+        assert not is_self_offer("-" * 4000)
+        took.append(time.process_time() - start)
+    assert min(took) < 0.1
 
 
 def _comments(*pairs) -> bytes:

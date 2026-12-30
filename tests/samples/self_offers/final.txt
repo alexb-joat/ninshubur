@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+# Invented Hacker News comments, the FINAL set: written before the filter was changed, measured once after it.
+# label <TAB> form <TAB> comment as HTML. P = the writer offers their own (or a friend's, or their team's) work, C = clean.
+P	header	SEEKING WORK | Porto, Portugal | Remote only<p>I do iOS and a bit of Android. Portfolio: tomasverrel.example<p>tomas@tomasverrel.example
+P	header	Seeking Work - Remote (UTC+2)<p>Embedded C, Zephyr, KiCad. 12 years. Mail: ilse.brankov@example.org
+P	header	Hi all!<p>SEEKING WORK, Toronto or remote. Technical writer. dara@example.com
+P	header	SEEKING FREELANCE WORK | Data engineer | Airflow, dbt | Lagos
+P	header	[SEEKING WORK] Rust developer, 6 yrs. Contact in profile.
+P	header	Seeking contract work. Based in St. Paul, MN. COBOL and DB2, thirty years of it. Call 555 010 0142.
+P	header	SEEKING WORK<p>Location: Cebu<p>Remote: Yes<p>I build Shopify themes. mika.oduya@example.net
+P	header	Seeking employment: QA engineer, manual and Playwright, Manchester. r.halloway@example.org
+P	form	Location: Tallinn, Estonia<p>Remote: Yes<p>Willing to relocate: No<p>Technologies: Go, Postgres<p>Résumé/CV: on request<p>Email: kaur.t@example.org
+P	form	Location: Austin, TX<p>Remote: preferred<p>Relocate: no<p>Tech: Elixir, Phoenix<p>Resume: https://brynmole.example/cv.pdf<p>Email: bryn@brynmole.example
+P	form	Location - Nairobi<p>Remote - yes<p>Technologies - Flutter, Firebase<p>CV - linkedin on request<p>Email - wanja.k@example.com
+P	form	Name: Oskar Feld<p>Role: Site reliability engineer<p>Location: Graz<p>Relocation: possible<p>Contact: oskar@feld.example
+P	form	Location: Pune. Remote: ok. Willing to Relocate: yes, EU. Stack: Java, Spring, Kafka. CV: anvi.example/cv
+P	form	**Location:** Halifax **Remote:** yes **Technologies:** TypeScript, React **Resume:** cv.lunddale.example **Email:** p@lunddale.example
+P	first-person	I'm a backend developer with nine years of Python behind me and I'm looking for my next role, ideally in health tech. jo.pell@example.org
+P	first-person	Recently laid off after five years at a bank. Looking for anything in platform engineering, remote or Leeds. Reach me at sam.orrin@example.com
+P	first-person	I am a recent graduate looking for an entry level data analyst position. My GitHub is github.example/lior-v
+P	first-person	Currently between jobs and would love to join a small team. I know Django well. nadia.ferro@example.org
+P	first-person	I've been doing DevOps for a decade and am open to contracts starting in January.
+P	first-person	Looking for a remote job as a support engineer. I live in Tbilisi and speak English, Georgian and Russian. giga@example.net
+P	first-person	Self-taught developer here, searching for my first job. I'll work hard and I learn quickly. t.wexcombe@example.com
+P	first-person	I'm on the job market! Compiler person, LLVM and MLIR, PhD last spring. Zurich or remote.
+P	first-person	My contract ends in March and I'm looking for something new in game audio. Demo reel: hollisgrey.example
+P	first-person	I am interested in part-time remote work, around 20 hours a week. Mostly WordPress and PHP. ewa.l@example.org
+P	first-person	i'm a student in Lyon and i want an internship for summer 2027, robotics if possible. remi.d@example.org
+P	first-person	Senior PM, ex-fintech, exploring new opportunities in Dublin. DM me or write aoife@example.com
+P	first-person	Would anybody here take on a junior? I've finished a bootcamp and can start tomorrow. +44 555 010 0177
+P	available	Available for freelance work from 4 January. Figma, design systems, some front end. ines@studioquill.example
+P	available	Freelance illustrator, available now. Rates on my site: pemberlark.example
+P	available	I have capacity for one more client this quarter. Postgres tuning and migrations. hq@slowquery.example
+P	available	Open for work: Kotlin, Android, 8 years. hana.brzk@example.org
+P	available	I have about 15 hours a week free for consulting on machine learning pipelines. Email in profile.
+P	available	I'm taking on new clients for bookkeeping automation. Ask me anything, marlow@example.com
+P	available	Now booking projects for February: Webflow sites and landing pages. $60/h. june@example.net
+P	available	I freelance as a security tester and still have room in my calendar. Write to zed@pinhole.example
+P	available	Available immediately. Full stack, Vue and Laravel, based in Cairo. y.sabry@example.org
+P	contact	If you need someone for a Rails upgrade, I've done eleven of them. perrin@example.org
+P	contact	Need help with your Terraform? I can help. Drop me a line: orla@cloudwrens.example
+P	contact	I build scrapers and data pipelines for small companies. If that's useful to you, my email is teo.m@example.com
+P	contact	Statistician, 14 years in clinical trials. Happy to consult. Phone 555 010 0119, or b.anselm@example.org
+P	contact	Freelance copywriter for developer tools. Samples: inkandparse.example. Write me at lou@inkandparse.example
+P	contact	I do React Native apps, fixed price, usually four to six weeks. Previous work at pocketfen.example, contact ari@pocketfen.example
+P	contact	My rate is $95/hour, minimum ten hours. Go and Kubernetes. Email: d.kestrel@example.net
+P	contact	Hey, I'm Priya, a product designer in Bengaluru. Here is my portfolio: priyanam.example. I'd love to work with an early startup.
+P	reply	I'd like to apply for this. I have six years of Scala and live in Ghent. Where can I send my CV? wout.b@example.org
+P	reply	This sounds like a great fit for me! I did the same job at a logistics firm for three years. My resume: cv.tamsinroe.example
+P	reply	Interested. I'm a data scientist in Oslo, email eirik.v@example.org
+P	reply	Just sent you an email about the designer role. My name is Celeste Marrow, my number is 555 010 0163 in case it went to spam.
+P	reply	Would you consider someone from Argentina? I have the exact stack you list. lautaro.p@example.com
+P	team	We're a three-person studio in Kraków building Unity games for clients, and we have a free slot from April. hello@mossgate.example
+P	team	Our agency does Salesforce integrations and we have two senior developers on the bench. sales@tidewick.example
+P	team	Small dev shop in Medellín looking for new projects. Node, AWS, React. hola@cordillerasoft.example
+P	team	We help startups ship their MVP in six weeks. Looking for our next client. ben@brightharrow.example
+P	team	My partner and I (designer + developer) take on small web projects. twoofus@example.org
+P	other-person	My brother is looking for his first job as a front-end developer in Denver. He's great. Write to caleb.ruiz@example.org
+P	other-person	A former colleague of mine is available, one of the best QA leads I've met. Her email is m.dunmore@example.com
+P	pipe	Gustav Ekelund | Frontend developer | Malmö | Looking for a full-time role | gustav.e@example.org
+P	pipe	Machine learning engineer | 7 years | Remote, EU hours | available from February | s.ivanko@example.org
+P	other-language	Suche Arbeit als Webentwickler, Raum Köln oder remote. jonas.wirt@example.org
+P	other-language	Busco trabajo como desarrolladora backend, Python y Django. Valencia o remoto. noa.sellares@example.org
+C	job-post	Ferrowick | Senior Backend Engineer | Berlin or Remote (EU) | Full-time | €80-100k<p>We make software for scrap yards. You will own our billing service. Apply: jobs@ferrowick.example
+C	job-post	Palegate Health | Multiple roles | Boston, ONSITE | https://palegate.example/careers<p>We're looking for a data engineer and two nurses who can code. Visa sponsorship available.
+C	job-post	Tarn &amp; Co | Staff Designer | NYC | $170k<p>I'm the founder. If you're looking for a role where design leads, email me: ruth@tarnco.example
+C	job-post	Quillbase (YC W24) | Founding engineer | SF | REMOTE ok<p>Small team, big customers. Send your resume to founders@quillbase.example
+C	job-post	Hexlow | DevOps | Remote (US)<p>Please include: Location, availability, and a link to your resume. hiring@hexlow.example
+C	job-post	Marram Robotics is hiring a controls engineer in Rotterdam. Relocation: we pay for it. Mail your CV to people@marram.example
+C	job-post	Company: Stillwater Labs<p>Role: Android developer<p>Location: Remote, Canada<p>Salary: 120-140k CAD<p>Contact: talent@stillwaterlabs.example
+C	job-post	We are a team of 14 building a maps API and we need a second Go developer. Part-time is fine. Write to me at anton@mapwren.example
+C	job-post	Lanternfish | Customer Success Manager | London | Hybrid<p>Hi, I'm Moira, head of support. I've been here six years and I love it. Questions welcome: moira@lanternfish.example
+C	job-post	Osprey Freight | Data Scientist | Chicago | Full-time<p>We are open to remote candidates for the right person. We're available for a quick chat before you apply.
+C	job-post	Internship: Cobble Games is looking for two interns this summer in Lyon. Paid. Portfolio required. studio@cobblegames.example
+C	job-post	Brightmoor | Principal Engineer | Remote<p>Who you are: looking for work that matters, comfortable with ambiguity, happy to consult with customers.
+C	job-post	Tessel Bank | Full Stack Developer | Vilnius | Willing to relocate you and your family. careers@tesselbank.example
+C	job-post	Our nonprofit has an open position for a grant writer, 20 hours a week. Remote in the US. Resume and two samples to hr@kelproot.example
+C	job-post	Northfen | Embedded Engineer | Oulu | ONSITE<p>Technologies: C, Rust, FreeRTOS<p>Remote: no<p>Interview process: call, take-home, on-site day.
+C	job-post	Vellum Street | Technical Recruiter | Remote, UK<p>I'm hiring for my own team. You'd help engineers looking for a new job every day.
+C	job-post	Copperline | Sales Development Representative | Denver<p>We've doubled revenue this year. Email me directly, kit@copperline.example, and tell me about a deal you lost.
+C	job-post	Hi, CTO of Dunlin here. We need an experienced iOS person to lead our app. If that's you, my email is in my profile.
+C	job-post	Sablewood | Multiple engineers | Lisbon | We offer 30 days of holiday, a four-day week in summer, and contract work for those who prefer it.
+C	job-post	Pinnacle Orchard | ML Engineer | Remote<p>We help farmers predict harvests. Our first engineer was looking for a new role in this very thread two years ago!
+C	freelancer	SEEKING FREELANCER | Remote | We need a Figma designer for a six-week project. Budget 8k. lena@paperkite.example
+C	freelancer	SEEKING FREELANCER - copywriter for a coffee brand. Send your rate and samples to orders@slowroast.example
+C	freelancer	Seeking freelancers: two Laravel developers, part time, from February. ops@gridhollow.example
+C	freelancer	Looking for a freelance developer to finish our booking site. About 40 hours of work. Email: innkeeper@heronhouse.example
+C	freelancer	I need someone to migrate a WordPress blog to Hugo. Fixed price. Contact me at wes@example.com
+C	freelancer	I'm looking for someone available for contract work on a Unity project, two months, remote.
+C	freelancer	We're seeking a contractor who can take over an old Perl system. Must be available immediately. it@bramblecourt.example
+C	freelancer	SEEKING FREELANCER | Data labelling tool, React | I have a designer already | mail me at finn@tagnest.example
+C	freelancer	Small bakery wants a simple ordering app. Would pay 3k. If you can do it, write to hello@ryeandshine.example
+C	freelancer	I'm a founder looking for a part-time growth marketer to help us launch in Germany. petra@loomly-fake.example
+C	question	Do you sponsor visas for this role?
+C	question	Is the Rust position open to people outside the EU?
+C	question	How many interview rounds are there, and is the take-home paid?
+C	question	What does "remote-ish" mean here? Do I need to be in the office every week?
+C	question	Are you still hiring for this? The link gives a 404.
+C	question	I applied in September and never heard back. Is this normal for your company?
+C	question	Has anyone here worked with this company? The reviews look mixed.
+C	question	Is there a version of this thread for people looking for work, or only for companies?
+C	question	Would you hire someone without a degree if they had a good portfolio?
+C	question	Can you say what the salary range is? It's required by law in Colorado.
+C	reply	Thanks for asking! Yes, we consider part-time for this role. Send me an email and we'll talk.
+C	reply	We filled that position last week, sorry. The designer one is still open.
+C	reply	Good catch, the link is fixed now.
+C	reply	Yes, we're open to contractors as well. My colleague handles those, write to vendors@ferrowick.example
+C	reply	You should have received an answer by now. Email me at ruth@tarnco.example and I will look into it.
+C	reply	No relocation package this year, but we do cover the visa costs.
+C	reply	I'm available for a call this Thursday if anybody has questions about the role.
+C	reply	Hey, I work there. The interview is two calls and a pairing session, all very friendly.
+C	reply	I interviewed with them in 2024. Nice people, slow process, and the offer was below market.
+C	talk	Looking for work in this market is brutal. Half of these posts are the same ones as last month.
+C	talk	I got my current job from this thread three years ago, so thank you to whoever keeps it going.
+C	talk	Someone should build a site that searches these posts by stack and time zone.
+C	talk	If I were looking for a job today I'd skip anything that doesn't list a salary.
+C	talk	My company stopped posting here because we got four hundred emails in a day.
+C	talk	Freelancing is feast or famine. I went back to a full-time job after two years and I don't miss the invoices.
+C	talk	Please use the usual format: location, remote or not, and whether visas are possible.
+C	talk	Remote seems to have fallen from about half of the posts to a third since last year.
+C	talk	I'm open to being wrong, but a five-hour unpaid test is too much for a junior role.
+C	talk	Recruiters: please don't reply to people in the other thread with positions in another country.
+C	talk	I like that they list the whole hiring process up front. More companies should do that.

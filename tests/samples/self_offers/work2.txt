@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+# Invented Hacker News comments, the SECOND WORK set: written after the first draft of the wider rules, then used while changing them.
+# label <TAB> form <TAB> comment as HTML. P = the writer offers their own (or a friend's, or their team's) work, C = clean.
+P	header	Freelancer SEEKING WORK here. Perl, yes, Perl. gorm@example.org
+P	header	SEEKING WORK: Hardware bring-up, Shenzhen. wen@example.com
+P	form	Location: Leipzig<p>Remote: Yes<p>Willing to relocate: Maybe<p>Technologies: Haskell, Nix<p>Email: falk@example.org
+P	form	Where: Accra<p>Remote: yes<p>Languages: Python, SQL<p>Resume: kofi.example/resume
+P	first-person	After a year of travel I'm ready to work again. Backend, mostly Go. vera@example.org
+P	first-person	I'm looking for a team that cares about tests. Fifteen years of Java. anders@example.net
+P	first-person	Anyone hiring a junior data engineer? I'm finishing school in May. lola@example.org
+P	first-person	Actively interviewing. Distributed systems, C++. Chicago or remote. mott@example.com
+P	first-person	I'm looking to switch from consulting to a product company. Email me: sunniva@example.org
+P	first-person	Would like a remote role with a four-day week. Ruby. cass@example.net
+P	available	My calendar opens up in March, so if you have a Laravel project, mail me. dag@example.org
+P	available	Freelance data scientist with openings in February. ravi@example.com
+P	available	I'm between contracts and can start on Monday. SRE. 555 010 0171
+P	available	Looking for a few hours of consulting a week. Security reviews. tove@example.net
+P	contact	I can build your MVP in Next.js. Examples: smallharbour.example. milo@smallharbour.example
+P	contact	Senior Vue developer. 10+ years. EU time zone. bogdan@example.org
+P	contact	Let me know if you need a technical translator, Japanese to English. aya@example.com
+P	contact	Reach out if you want to talk: I'm a growth marketer who has worked with six SaaS companies. ty@example.net
+P	reply	Applied! I'm Marguerite, the one with the bees on her website. marguerite@example.org
+P	reply	Is this role open to someone in Peru? I've got ten years of .NET. inti@example.com
+P	reply	Sent my resume yesterday, would love to chat. petter@example.org
+P	team	We're a design and development duo from Ljubljana. Three free weeks in May. duo@example.org
+P	team	Our team of five builds data pipelines for hospitals and is open to new work. mail@sevenfords.example
+P	other-person	My husband was laid off yesterday. He's a network engineer in Ohio. If you know of anything: lee.f@example.org
+P	pipe	Amara Osei | Android | Kumasi | Available now | amara@example.org
+C	job-post	Fallowmere | Backend Engineer | Remote (UK) | £70k<p>I'm Gil, I run the platform team. I've spent ten years on payments. Email gil@fallowmere.example
+C	job-post	Tidepool Press is looking for a developer to look after our shop. Part-time, from home. Write to me at anna@tidepoolpress.example
+C	job-post	Quarrymen Ltd | Rust | Sheffield<p>We design drilling software for clients in twelve countries. Four engineers, no meetings on Friday. rust@quarrymen.example
+C	job-post	We build scheduling tools for dentists and are growing the team. Two openings: support and front end. work@molarbear.example
+C	job-post	Hazelgrove | Data Engineer | Remote | Position available immediately. hello@hazelgrove.example
+C	job-post	I run a small studio in Bath and want to bring in a second animator. Full-time. studio@inkwell-bath.example
+C	job-post	Linnet | SWE | Tokyo | I do all first interviews myself. Email me: kenji@linnet.example
+C	job-post	Osier Health | Product Manager | Hybrid, Dublin | Great for someone looking for a new challenge. pm@osier.example
+C	job-post	Role: Go developer<p>Location: Madrid<p>Remote: yes, in Spain<p>Relocation: yes<p>Contact: go@almenara.example
+C	job-post	Greywether | Electronics technician | Bergen | You get your own bench, and I make the coffee. bench@greywether.example
+C	freelancer	Looking for help with a Postgres migration, paid by the hour. dba@example.com
+C	freelancer	Is anyone available for a small Rails job? Two weeks, remote. shop@candlewick.example
+C	freelancer	I have a WordPress site that has been hacked. Who can clean it up? Paid. rosa@example.org
+C	freelancer	I'm looking for freelance work done on my garden app, iOS. Contact: gus@example.net
+C	question	I'm interested in the role, is it remote?
+C	question	Is the position available from any country?
+C	question	Do you need my portfolio, or is the form enough?
+C	reply	My email is in the post. I read everything, but it can take a week.
+C	reply	I've been here for two years. Ask me anything about the team: lin@linnet.example
+C	reply	We help with the paperwork, and we pay for the flight.
+C	talk	I have been looking for a job for six months, and most posts here never answer.
+C	talk	My brother was looking for a job here in 2023, the thread was twice as long then.
+C	talk	Looking for a job should not be a full-time job.
+C	talk	I'd like to find a list of companies that pay for take-home tests.
+C	talk	I built a search page for this thread: hiresearch.example. Feedback welcome.
