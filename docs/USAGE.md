@@ -840,7 +840,7 @@ ninshubur explore queue --dry-run          # how the reach candidates would fare
 ninshubur explore frontier                 # queued/fetched/failed/dropped, stopped sites and why, the caps in force
 ninshubur explore yield --days 7           # per day: pages read, new records, events already over (not in new), new per 100 pages, pages on barren sites
 ninshubur explore step --dry-run           # the next requests, one per site; drop --dry-run to send them
-touch ~/.ninshubur/explorer/STOP           # kill switch: `explore run` and `step` send nothing while this file exists
+touch ~/.ninshubur/explorer/STOP           # kill switch: `explore run`, `step` and `reach` send nothing while this file exists
 ```
 
 What it refuses, and logs to `explorer/logs/explorer.jsonl`:
@@ -973,9 +973,9 @@ item's publication time, which `ninshubur score` counts under "publication to st
 `published` key, as every line had before. Neither side opens the other's database. `explorer: {read_inbox: false}` in
 `config.yaml` stops reading.
 
-**Two switches stop it.** `explore stop` writes `explorer/STOP`: the gate of `explore run` and `step` checks it before every request, so a
-running cycle halts at its next one, and the systemd unit won't start while it exists. `explore reach` does not look at
-this file; `ninshubur stop` halts it too. The second layer is
+**Two switches stop it.** `explore stop` writes `explorer/STOP`: the gate of `explore run`, `step` and `reach` checks it before every
+request, so a running cycle halts at its next one, and the systemd unit won't start while it exists. `ninshubur stop` halts
+all of them too. The second layer is
 `systemctl --user stop ninshubur-explorer.timer ninshubur-explorer.service`.
 
 **The tripwire.** A request that would reach a private or reserved address (a site resolving to one, a redirect
