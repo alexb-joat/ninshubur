@@ -60,6 +60,7 @@ def why(env: Env) -> list[str]:
     return [s["dropped"] for s in status_summary(env.conn, env.clock.now())["sources"] if s["dropped"]]
 
 
+SUBPAGES = ["/sponsors", "/partners", "/speakers"]
 NO_SUBPAGES = "User-agent: *\nDisallow: /speakers\nDisallow: /sponsors\nDisallow: /partners\n"
 
 
@@ -170,3 +171,45 @@ def test_a_person_can_still_look_up_a_resting_subpage():
     a = get_adapter("event_sites")
     sub = FetchPlan(url="https://ev0.example/speakers", key="event_sites:ev0:1", derived_from="https://ev0.example/")
     assert not a.resting({}, sub, NOW) and not a.resting({"per_event": {"ev0": {"fails": 0}}}, sub, NOW)
+
+
+def leads(to: str) -> dict:
+    """pycon.pt with each subpage redirecting to ``to``."""
+    return pycon(robots="User-agent: *\nDisallow: /private\n") | {("pycon.pt", "*"): {"status": 302, "headers": {"Location": to}}}
+
+
+@pytest.mark.parametrize("to", ["/again", "/private/a"], ids=["loop", "to-disallowed"])
+def test_a_subpage_that_redirects_nowhere_useful_rests_too(home, to):
+    """These end in a ``refused:`` code, yet a request went out: counted as none, they were asked every week."""
+    env = start(home, leads(to))
+    env.run_once()
+    asked = [week(env) for _ in range(7)]
+    assert all(set(SUBPAGES) <= set(a) for a in asked[:2]) and asked[2:5] == [["/2026"]] * 3 and set(SUBPAGES) <= set(asked[5])
+    assert fails(env) == [0, 0, 0] and why(env) == []
+
+
+BAD_PAGES = {"pdf": {"body": b"%PDF-1.7", "headers": {"Content-Type": "application/pdf"}},
+             "off-site": {"status": 302, "headers": {"Location": "https://elsewhere.example/"}}}
+
+
+@pytest.mark.parametrize("page", BAD_PAGES.values(), ids=BAD_PAGES)
+def test_a_subpage_that_fails_a_safety_check_rests_at_once_and_costs_no_event(home, page):
+    env = start(home, pycon() | {("pycon.pt", "*"): page})
+    env.run_once()
+    assert why(env) == [] and not any(st.get("flagged") for st in state(env)["per_event"].values())
+    assert [week(env) for _ in range(4)] == [["/2026"]] * 3 + [["/2026", *SUBPAGES]]
+
+
+def test_a_homepage_that_fails_a_safety_check_still_drops_its_event(home):
+    env = start(home, pycon() | {("pycon.pt", "/2026"): BAD_PAGES["pdf"]})
+    env.run_once()
+    assert why(env) == ["1 coming event no longer asked: pycon.pt (content_type_mismatch)"] and week(env) == []
+
+
+def test_every_resting_subpage_of_a_long_list_is_remembered():
+    a, st = get_adapter("event_sites"), {}
+    subs = [FetchPlan(url=f"https://ev0.example/speakers/{n}", key=f"event_sites:ev0:{n}") for n in range(20)]
+    for _ in range(3):
+        for sub in subs:
+            a.update_state(st, sub, ok=False, codes=("http_404",), now=NOW)
+    assert all(a.resting(st, sub, NOW + 86400) for sub in subs)
