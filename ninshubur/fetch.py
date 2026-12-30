@@ -726,7 +726,8 @@ class RobotsCache:
         if r["status"] in OTHER_ANSWERS and not r["body"]:  # an older version kept no rules of such an answer: read it again
             return None
         ttl = min(self.ttl, ROBOTS_UNREACHABLE_TTL_S) if self.unreachable(r["status"]) else self.ttl
-        return dict(r) if r["fetched_at"] > self.now() - ttl else None
+        # Rules from a time still to come were read while the clock was ahead: they would be kept past their day.
+        return dict(r) if 0 <= self.now() - r["fetched_at"] < ttl else None
 
     @staticmethod
     def unreachable(status: int | None) -> bool:

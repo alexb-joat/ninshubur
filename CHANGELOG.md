@@ -96,6 +96,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- `robots.txt` rules read while the machine's clock was ahead are read again once it is right. They were kept until that later day had passed.
 - A `303` answer to a POST is followed with a GET that carries no body, or not at all by an adapter that may only POST (Workday). The search was posted a second time.
 - `Retry-After` on a redirect is waited out before the next hop; it was read only on 429 and 503 answers.
 - A page or `robots.txt` that redirects to a host name that is no name (`https://xn--/`) fails that one request. The error used to end the source's whole run, so its other feeds or sites were not read.
