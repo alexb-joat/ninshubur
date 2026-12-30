@@ -88,6 +88,9 @@ NOT_OFFERS = [
     "The old town had 90 000 - 120 000 visitors.",
     "The book is ISBN-13 978-0-00-000000-2 and still in print.",
     "The trams stopped for COVID-19 2020 - 2021 and came back.",
+    # a company that seeks somebody
+    "Tamarisk Labs seeks a Go engineer in Berlin, mail sam@example.org",
+    "Tamarisk Labs seeks experienced backend developers in Berlin, mail sam@example.org",
 ]
 OFFER = "SEEKING WORK | Location: 9 Invented Street, Exford | born 1988 | ada.quillon@example.org | +1 555 010 0100 | Ada Quillon"
 POST = "Acme Inc | Sales Development Representative | Lisbon | Apply: jobs@acme.example"
@@ -109,6 +112,12 @@ def test_a_post_or_reply_is_not_a_self_offer(text):
                                     "978-555-0171", "5501-0171", "1800-120 300", "Tel-01 61 49 60 00"])
 def test_a_phone_number_still_marks_a_self_offer(number):
     assert is_self_offer(f"SRE, ten years, can start on Monday. {number}")
+
+
+@pytest.mark.parametrize("words", ["seeks on-site work", "seeks work as a designer", "seeks an engineer role", "seeks a new job as an editor",
+                                   "seeks to work as a developer", "seeks full-time remote work", "ready for on-site or remote", "prefers onsite"])
+def test_a_person_who_seeks_work_is_still_a_self_offer(words):
+    assert is_self_offer(f"Go engineer, ten years in Exford, {words}. ada@example.org")
 
 
 @pytest.mark.parametrize("words", ["we do ", "we build ", "agency ", "I applied "])

@@ -91,7 +91,11 @@ _CONTACT = re.compile(r"[\w.+-]{1,64}@[\w-]{1,64}\.\w|" + _PHONE + r"|\b(?:in|on
                       r"|\b(?:portfolio|r[ée]sum[ée]|cv|samples|github|site|reel)\b[^.!?]{0,20}?[\w-]{1,64}\.\w{2,}|https?://", re.IGNORECASE)
 # The writer's own address or number. In a comment that has one, no "we", nothing sought and no word of someone who hires, it is taken for an offer.
 _OWN = re.compile(r"[\w.+-]{1,64}@[\w-]{1,64}\.\w+|" + _PHONE + r"|\b(?:e-?mail|contact)\s+(?:is\s+)?in\s+(?:my\s+)?(?:profile|bio)\b", re.IGNORECASE)
-_NOT_OWN = re.compile(r"\b(?:we|our|us)\b|\b(?:looking|searching)\s+for\s+an?\s+(?!few\b|(?:[\w-]+\s+)?(?:team|company|startup)\b)", re.IGNORECASE)
+# Somebody else is sought: "Tamarisk Labs seeks a Go engineer", but not "seeks work as an engineer".
+_SEEKS = (r"\bseeks\s+(?:(?!(?:to|as|for|in|with|at|on|work|jobs?|roles?|positions?|gigs?|contracts?)\b)[\w+#./-]{1,40}\s+){0,5}?"
+          r"(?:developer|engineer|designer|writer|editor|marketer|contractor|freelancer|manager|analyst|intern)s?\b"
+          r"(?!\s+(?:jobs?|roles?|positions?|internships?|work|gigs?|contracts?)\b)")
+_NOT_OWN = re.compile(_SEEKS + r"|\b(?:we|our|us)\b|\b(?:looking|searching)\s+for\s+an?\s+(?!few\b|(?:[\w-]+\s+)?(?:team|company|startup)\b)", re.IGNORECASE)
 # Where such a phrase starts: a sentence, a field, "I am", "and am".
 _S = (r"(?:^|[.!?|:;,)\]*–—-]\s*|\bI(?:['’]m|\s+am)\s+|\b(?:and|but|now)\s+(?:I(?:['’]m|\s+am)\s+|am\s+)?)"
       r"(?:(?:currently|actively|now|also|still)\s+)?")
