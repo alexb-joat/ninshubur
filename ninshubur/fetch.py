@@ -512,6 +512,24 @@ def _robots_field(raw: str, slips: bool) -> tuple[str, str] | None:
     return (key, value.strip()) if sep else None
 
 
+_DELAY_RE = re.compile(r"(\d*[.,]?\d+|\d+)[.,]?\s*(?:(?:-|to)\s*(\d*[.,]?\d+))?\s*([a-z]*)", re.I | re.A)
+
+
+def _loose_delay(value: str) -> float | None:
+    """The seconds a Crawl-delay means that is no plain number, or None. A comma is the decimal mark (``1,5``) unless it
+    can only part thousands (``1,000``), of a range the longer end counts, and a unit in minutes, hours, days or milliseconds is
+    turned into seconds; any other word after the number is taken for seconds."""
+    m = _DELAY_RE.match(value.strip("\"'= \t")[:80])
+    if m is None:
+        return None
+    ends = [float(x.replace(",", "") if re.fullmatch(r"[1-9]\d{0,2},\d{3}", x) else x.replace(",", ".")) for x in m.group(1, 2) if x]
+    unit = m[3].lower()
+    if unit.startswith(("ms", "milli")):
+        return max(ends) / 1000
+    day = unit == "d" or unit.startswith("day")
+    return max(ends) * (86400 if day else 3600 if unit.startswith("h") else 60 if unit == "m" or unit.startswith("min") else 1)
+
+
 def robots_groups(body: str, *, slips: bool = False) -> list[RobotsGroup]:
     """The groups of a robots.txt (RFC 9309 2.2.1). A group is one or more ``User-agent`` lines and the rules after them;
     blank lines and unknown lines do not end it, the next ``User-agent`` line after a rule does. Rules before any
@@ -548,8 +566,8 @@ def _parsed_groups(body: str, slips: bool) -> tuple[RobotsGroup, ...]:
             try:
                 d = float(value)
             except ValueError:
-                continue
-            if math.isfinite(d) and d >= 0 and (cur.delay is None or d > cur.delay):
+                d = _loose_delay(value) if slips else None
+            if d is not None and math.isfinite(d) and d >= 0 and (cur.delay is None or d > cur.delay):
                 cur.delay = d
     return tuple(groups)
 
