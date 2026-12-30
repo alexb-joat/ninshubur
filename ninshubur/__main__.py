@@ -58,7 +58,18 @@ from .profiles import PROFILE_KEYS, ProfileError, load_profiles, load_qualify_fi
 from .recipecli import add_commands as add_recipe_commands
 from .replay import NoReplayFolder
 from .runreport import run as run_report
-from .schedule import CrawlBusy, Scheduler, SourcePaused, budgets, failure_text, health_label, per_source_stats, status_summary, unread_feeds_text
+from .schedule import (
+    DROPPED_EVENTS,
+    CrawlBusy,
+    Scheduler,
+    SourcePaused,
+    budgets,
+    failure_text,
+    health_label,
+    per_source_stats,
+    status_summary,
+    unread_feeds_text,
+)
 from .schemas import SchemaError, check_registry
 from .settings import add_commands as add_settings_commands
 from .sinks.ics import IcsSink
@@ -825,6 +836,8 @@ def cmd_status(args, app: App) -> int:
               f"next {app.local(src['next_due_at']):<16} review {app.day(due)}{reason}")
         if src["gone"]:
             print(f"    {src['gone']}; `ninshubur sources review {src['name']} --clear` asks again")
+        if src["dropped"]:
+            print(f"    {src['dropped']}; `ninshubur sources review {src['name']}` lists their UIDs, and `--clear-event UID` asks one again")
     from . import control
     from .explorer import killswitch
     if control.read_stop(app.home):
@@ -1427,18 +1440,19 @@ def cmd_sources_review(args, app: App) -> int:
         print(f"  {text}")
     flagged = {uid: st for uid, st in (state.get("per_event") or {}).items() if st.get("flagged") or int(st.get("fails", 0)) > 0}
     if flagged:
-        from .adapters.event_sites import MAX_FAILS
+        from .adapters.event_sites import EventSites
         print(f"  per-event flags ({len(flagged)}):")
         for uid, st in list(flagged.items())[:30]:
             ev = one(app.conn, "SELECT title, url FROM items WHERE uid=?", (uid,)) or {}
             codes = ",".join(st.get("flagged") or [st.get("code") or ""])
-            ends = "no longer asked" if st.get("flagged") or int(st.get("fails", 0)) >= MAX_FAILS else "may be asked again"
+            ends = "no longer asked" if EventSites.dropped(st) else "may be asked again"
             print(f"    {uid}  {ev.get('title', '?')[:50]:<50} {host_of(ev.get('url') or '') or '-'}  fails {st.get('fails', 0)} "
                   f"{codes}  {ends}")
     if args.clear_event:
         pe = state.setdefault("per_event", {})
         if args.clear_event in pe:
             pe[args.clear_event] = {"fails": 0, "pages": int(pe[args.clear_event].get("pages", 0))}
+            state.get(DROPPED_EVENTS, {}).pop(args.clear_event, None)
             app.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), args.name))
             print(f"cleared event {args.clear_event}")
         else:

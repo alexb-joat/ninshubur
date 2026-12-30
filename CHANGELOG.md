@@ -96,6 +96,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- A coming event is dropped only when its own homepage fails three times in a row. Before, three dead or disallowed subpages in one run were enough, and nothing said so. A subpage that fails three times in a row is left alone for 30 days. `ninshubur status` names the coming events that are no longer asked, and `policy.jsonl` has a line for each.
 - An event's site is no longer given up because of Ninshubur's own limits. Three runs with the daily byte budget spent (or a pause, a missing turn, a denied host) counted as three failures of the site, and the event was never asked again. Our own refusals now count against no event, and events dropped that way are asked again.
 - A `Crawl-delay` with a unit or a decimal comma is kept: `10s` and `1,5` were dropped and the site was asked every second. Minutes, hours and days count as such, and of `5-10` the longer wait.
 - A robots.txt with a slip is obeyed: a rule or `User-agent` line without its colon (`Disallow /private`), or with one letter wrong (`Disalow`, `Dissallow`, `User-agnet`). The file is read as written and with the slips put right, and a page is asked for only when both readings allow it. The rules of a robots.txt answered with 201, 202 or 203 are followed too (they were read as no rules); a 202 without rules and a 206, a part of the file, leave the site alone and are asked again in ten minutes.

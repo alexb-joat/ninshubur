@@ -33,6 +33,8 @@ _TERM_RE = re.compile("|".join(PATH_TERMS), re.I)
 # a path that names a document or media file is never a page to read: following one costs bytes and flags the event
 _NOT_A_PAGE = re.compile(r"\.(pdf|zip|gz|tgz|rar|7z|png|jpe?g|gif|webp|avif|svg|ico|mp3|mp4|mov|webm|docx?|xlsx?|pptx?|odt|ics|csv)$", re.I)
 MAX_FAILS = 3  # a site that failed this often in a row is no longer asked
+REST_S = 30 * DAY  # how long a subpage that failed ``MAX_FAILS`` times in a row is left alone
+MAX_SUBPAGES = 8  # subpages whose failures are kept per event
 STILL_ANSWERS_S = 30 * DAY  # how long a site read once, and not asked again since, counts as one that answers
 # Refusals that say something about this program or its settings and nothing about the site: it was not asked, so it has not failed.
 _OURS = frozenset(f"refused:{c}" for c in ("byte_budget", "no_turn", "circuit_open", "retry_after", "waits_unreadable", "host_denied",
@@ -133,6 +135,22 @@ class EventSites:
         """Whether the event with this state is no longer asked: its homepage failed ``MAX_FAILS`` times in a row, or an answer
         failed a safety check."""
         return bool(st.get("flagged")) or _gave_up(st)
+
+    def dropped_events(self, state: dict, events: list[dict], now: float) -> dict[str, dict]:
+        """The coming events no longer asked, for ``status``: uid -> host, code, since and the event's start."""
+        out = {}
+        for ev in events:
+            st = (state.get("per_event") or {}).get(ev.get("uid")) or {}
+            if (ev.get("start") or 0.0) >= now and self.dropped(st):
+                out[ev["uid"]] = {"host": host_of(ev.get("url") or ""), "code": (st.get("flagged") or [st.get("code") or ""])[0],
+                                  "since": float(st.get("flagged_at") or st.get("failed_at") or now), "start": ev["start"]}
+        return out
+
+    def resting(self, state: dict, plan: FetchPlan, now: float) -> bool:
+        """Whether this subpage failed ``MAX_FAILS`` times in a row, the last less than ``REST_S`` ago: it is not asked."""
+        st = (state.get("per_event") or {}).get(self.event_uid(plan)) or {}
+        rec = (st.get("subpages") or {}).get(plan.url) or {}
+        return int(rec.get("n", 0)) >= MAX_FAILS and now - float(rec.get("at", 0.0)) < REST_S
 
     @staticmethod
     def event_uid(plan: FetchPlan) -> str:
@@ -259,11 +277,13 @@ class EventSites:
         if plan.key.endswith(":home"):
             daily = state.setdefault("daily", {"day": time.strftime("%Y-%m-%d", time.gmtime(now)), "n": 0})
             daily["n"] = int(daily.get("n", 0)) + 1
+        else:
+            _note_subpage(st, plan.url, ok=ok, asked=not any(c.startswith("refused:") for c in codes), now=now)
         if ok:
             st["last"] = now
             st["pages"] = int(st.get("pages", 0)) + 1
             st["fails"] = 0
-        else:
+        elif plan.key.endswith(":home"):  # a subpage that fails says nothing about the event's site: its homepage answered
             st["fails"] = _fails(st) + 1
             st["failed_at"], st["code"] = now, str(codes[0]) if codes else ""
         bad = [c for c in codes if c in ("off_host_redirect", "content_type_mismatch", "body_too_large", "decompression_bomb",
@@ -288,12 +308,28 @@ def _marked_noindex(doc, headers: dict[str, str]) -> bool:
 
 
 def _fails(st: dict) -> int:
-    """Failures in a row. An older version also counted our own refusals: those are none."""
-    return 0 if st.get("code") in _OURS else int(st.get("fails", 0))
+    """Failures in a row. An older version also counted our own refusals, and subpages that failed in a run in which the
+    homepage answered (``last`` is ``failed_at``): those are none."""
+    if st.get("code") in _OURS or (st.get("last") and st.get("last") == st.get("failed_at")):
+        return 0
+    return int(st.get("fails", 0))
 
 
 def _gave_up(st: dict) -> bool:
     return _fails(st) >= MAX_FAILS
+
+
+def _note_subpage(st: dict, url: str, *, ok: bool, asked: bool, now: float) -> None:
+    """A subpage's own failures in a row; an answer ends them, and a refusal of ours is none."""
+    pages = st.setdefault("subpages", {})
+    if ok:
+        pages.pop(url, None)
+    elif asked:
+        pages[url] = {"n": int(pages.get(url, {}).get("n", 0)) + 1, "at": now}
+        for old in sorted(pages, key=lambda u: pages[u]["at"])[:-MAX_SUBPAGES]:
+            del pages[old]
+    if not pages:
+        del st["subpages"]
 
 
 def _join(page_url: str, href: str) -> str:
