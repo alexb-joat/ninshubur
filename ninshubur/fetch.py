@@ -530,18 +530,20 @@ def _loose_delay(value: str) -> float | None:
     return max(ends) * (86400 if day else 3600 if unit.startswith("h") else 60 if unit == "m" or unit.startswith("min") else 1)
 
 
-def robots_groups(body: str, *, slips: bool = False) -> list[RobotsGroup]:
+def robots_groups(body: str, *, slips: bool = False, joined: bool = False) -> list[RobotsGroup]:
     """The groups of a robots.txt (RFC 9309 2.2.1). A group is one or more ``User-agent`` lines and the rules after them;
     blank lines and unknown lines do not end it, the next ``User-agent`` line after a rule does. Rules before any
     ``User-agent`` line belong to no group. Keys are read in any case and with or without ``-``, ``_`` or a space
     (``Useragent``, ``User agent``), as Google's parser reads them; a Crawl-delay that is not a finite number of seconds
-    of 0 or more is ignored. ``slips``: with the slips of ``_robots_field`` put right. Parsed once per body: the same
+    of 0 or more is ignored. ``slips``: with the slips of ``_robots_field`` put right. ``joined``: only ``Allow`` and
+    ``Disallow`` end a list of names, as RFC 9309 2.2.4 has it; otherwise any line with a key does. A Crawl-delay inside
+    such a list is left to the other reading, where it counts for the names before it. Parsed once per body: the same
     robots.txt is asked about every URL of its host."""
-    return list(_parsed_groups(body, slips))
+    return list(_parsed_groups(body, slips, joined))
 
 
-@functools.lru_cache(maxsize=32)
-def _parsed_groups(body: str, slips: bool) -> tuple[RobotsGroup, ...]:
+@functools.lru_cache(maxsize=64)
+def _parsed_groups(body: str, slips: bool, joined: bool = False) -> tuple[RobotsGroup, ...]:
     groups: list[RobotsGroup] = []
     cur: RobotsGroup | None = None
     in_names = False
@@ -554,10 +556,12 @@ def _parsed_groups(body: str, slips: bool) -> tuple[RobotsGroup, ...]:
             if not in_names or cur is None:
                 cur = RobotsGroup()
                 groups.append(cur)
+            cur.delay = None  # only ``joined`` can have one here: it stood before this name
             cur.agents.append(unquote(value).lower())
             in_names = True
             continue
-        in_names = False
+        if key in ("allow", "disallow") or not joined:
+            in_names = False
         if cur is None:
             continue
         if key in ("allow", "disallow"):
@@ -697,15 +701,20 @@ def robots_allows(rules: list[tuple[bool, str]], url: str) -> bool:
     return asked is not None and all(_robots_verdict(rules, path) for path in _robots_readings(asked))
 
 
-@functools.lru_cache(maxsize=32)
-def _named_rules_once(body: str, token: str, slips: bool) -> tuple[str, ...] | None:
-    named = RobotsCache.named_rules(body, token, slips=slips)
+@functools.lru_cache(maxsize=64)
+def _named_rules_once(body: str, token: str, slips: bool, joined: bool = False) -> tuple[str, ...] | None:
+    named = RobotsCache.named_rules(body, token, slips=slips, joined=joined)
     return None if named is None else tuple(named)
 
 
 @functools.lru_cache(maxsize=32)
 def _has_slips(body: str) -> bool:
     return _parsed_groups(body, True) != _parsed_groups(body, False)
+
+
+@functools.lru_cache(maxsize=32)
+def _has_split_names(body: str) -> bool:
+    return _parsed_groups(body, True, True) != _parsed_groups(body, True)
 
 
 class RobotsCache:
@@ -746,12 +755,12 @@ class RobotsCache:
                           (host, body, self.now(), status, crawl_delay))
 
     @staticmethod
-    def named_rules(body: str, token: str, *, slips: bool = False) -> list[str] | None:
+    def named_rules(body: str, token: str, *, slips: bool = False, joined: bool = False) -> list[str] | None:
         """The rule lines of every group in ``body`` that names ``token``, or None when no group does. Read wider than the
         standard parser reads it, because a doubt is a refusal: a ``User-agent`` line names us when its name holds the
         token or is part of it, in any case, so ``Ninshubur/0.3.1``, ``NinshuburBot`` and ``ninshubur*`` all count; and
         every group of the file is read (the parser keeps only the first ``*`` group and loses the names listed with a
-        later one). A lone ``*`` is not a naming. Blank lines do not end a group."""
+        later one). A lone ``*`` is not a naming. Blank lines do not end a group. ``joined``: as in ``robots_groups``."""
         me = token.split("/")[0].strip().lower()
         rules: list[str] = []
         found = named = in_names = False
@@ -763,12 +772,15 @@ class RobotsCache:
             if key == "useragent":
                 if not in_names:
                     named = False  # a new group starts with its first User-agent line
+                while joined and in_names and rules and rules[-1].startswith("crawldelay:"):
+                    rules.pop()  # it stood before this name: the other reading counts it
                 in_names = True
                 ua = unquote(value).lower()
                 if ua and ua != "*" and (me in ua or ua in me):
                     named = found = True
             else:
-                in_names = False
+                if key in ("allow", "disallow") or not joined:
+                    in_names = False
                 if named:
                     rules.append(f"{key}:{value}")
         return rules if found else None
@@ -786,23 +798,28 @@ class RobotsCache:
     def evaluate(body: str, status: int | None, url: str) -> tuple[bool, float | None]:
         """robots.txt's answer for ``url``: (allowed, crawl delay). Rules are read for the product token ``Ninshubur``,
         then ``*``, and matched as RFC 9309 2.2.2 says (``robots_allows``). A file with slips (``_robots_field``) is read
-        as written and with them put right: both must allow, and the longer delay counts, so a guess never adds a request."""
+        as written and with them put right, and one with another line inside a list of names (``User-agent: a``, ``Sitemap:
+        ...``, ``User-agent: b``) is read with that list in one piece too (``joined``). Every reading must allow, and the
+        longest delay counts, so a guess never adds a request."""
         if RobotsCache.unreachable(status) or status in (401, 403):
             return False, None  # unreadable, or the whole host is off limits to robots
         if status >= 400 or not body.strip():
             return True, None
         allowed, delay = RobotsCache._read(body, url, slips=False)
-        if _has_slips(body):
-            also, longer = RobotsCache._read(body, url, slips=True)
+        more = [False] if _has_slips(body) else []
+        if _has_split_names(body):
+            more.append(True)  # with the slips put right: a misspelt Disallow ends a list like any other
+        for joined in more:
+            also, longer = RobotsCache._read(body, url, slips=True, joined=joined)
             allowed = allowed and also
             delay = delay if longer is None else max(longer, delay or 0.0)
         return allowed, delay
 
     @staticmethod
-    def _read(body: str, url: str, *, slips: bool) -> tuple[bool, float | None]:
+    def _read(body: str, url: str, *, slips: bool, joined: bool = False) -> tuple[bool, float | None]:
         """One reading of a robots.txt for ``evaluate``."""
         token = ROBOTS_TOKEN  # never read from the User-Agent: robots.txt rules for Ninshubur always apply
-        groups = robots_groups(body, slips=slips)
+        groups = robots_groups(body, slips=slips, joined=joined)
         me = token.lower()
         star = [g for g in groups if "*" in g.agents]
         mine = [g for g in groups if me in g.agents]  # the product token exactly (RFC 9309 2.2.1)
@@ -813,7 +830,7 @@ class RobotsCache:
         # Only a group named exactly ``Ninshubur`` replaces the ``*`` groups. ``named_rules`` reads every other way
         # of naming us (``Ninshubur/0.3.1``, ``NinshuburBot``, part of the name); those rules are read again here and
         # can only refuse or slow down.
-        named = _named_rules_once(body, token, slips)
+        named = _named_rules_once(body, token, slips, joined)
         if named is not None:
             own = robots_groups("\n".join([f"User-agent: {token}", *named]), slips=slips)
             allowed = allowed and robots_allows([r for g in own for r in g.rules], url)
