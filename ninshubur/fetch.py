@@ -1084,7 +1084,7 @@ class Fetcher:
                 headers["If-Modified-Since"] = last_modified
                 conditional = True
 
-        url = plan.url
+        url, method, content = plan.url, plan.method, plan.body
         hops = 0
         cookie_asked = False  # whether any redirect of this chain set one
         expected = plan.expected_content_type or src.expected_content_type or spec.expected_content_type
@@ -1094,7 +1094,7 @@ class Fetcher:
         followed: tuple[str, int] | None = None  # a redirect just followed: its line is written when the next request goes out
         while True:
             if HUB.on:
-                HUB.emit("request", source=src.name, url=shown, verdict="sent", method=plan.method, conditional=conditional,
+                HUB.emit("request", source=src.name, url=shown, verdict="sent", method=method, conditional=conditional,
                          hop=hops)
             t_req = self.now()
             t_sent = t_req
@@ -1105,7 +1105,7 @@ class Fetcher:
                     if followed:
                         self._log_request("redirect", src.name, *followed)
                         followed = None
-                    resp, body, raw_bytes, err = await self._request(plan.method, url, headers, plan.body, max_bytes,
+                    resp, body, raw_bytes, err = await self._request(method, url, headers, content, max_bytes,
                                                                      expected=expected, into=result)
                     # kept before the turn is given up, so a run that waits for it reads the wait first
                     if resp is not None and resp.status_code in (429, 503):
@@ -1193,9 +1193,16 @@ class Fetcher:
                                            **({"look": True} if self.look else {})})
                     result.error = "refused:redirect_limit"
                     break
+                if resp.status_code == 303 and method != "GET":  # "see other": a GET, and nothing is posted twice (RFC 9110 15.4.4)
+                    method, content = "GET", None
+                    headers = {k: v for k, v in headers.items() if not k.lower().startswith("content-")}
+                    if method not in {m.upper() for m in spec.methods}:
+                        result.error = self.refuse(plan, src.name, Refusal("method_not_allowed", "a 303 asks for a GET, which this adapter "
+                                                                                                 "may not send")).error
+                        break
                 if host_of(target) != host:  # www. <-> apex twin: re-check the gate for the twin, then continue there
                     twin = host_of(target)
-                    r2 = self.policy.allow_fetch(target, spec_hosts=set(spec.hosts) | {twin}, method=plan.method, allowed_methods=spec.methods,
+                    r2 = self.policy.allow_fetch(target, spec_hosts=set(spec.hosts) | {twin}, method=method, allowed_methods=spec.methods,
                                                  source_health=health, review_due_at=review_due_at, now=now, extra_hosts=extra_hosts)
                     if r2 or self.policy.host_denied(twin) or (self.refuse_private and self._private_address(twin)):
                         result.findings.append(detectors.Finding("integrity", "off_host_redirect", twin))
