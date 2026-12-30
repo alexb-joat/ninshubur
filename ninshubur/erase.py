@@ -27,7 +27,7 @@ import secrets
 import sqlite3
 import unicodedata
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -51,6 +51,7 @@ _TEXTS = (("suggestions", "title", False), ("suggestions", "steps", True), ("sug
 _CRAWLED = (("items", "title"), ("items", "text"), ("items", "attrs"), ("item_changes", "old"), ("item_changes", "new"),
             ("snapshots", "items_json"))
 _EXPORT_SCAN_MAX = 20_000_000
+FLUSH_WAIT_S = 5.0      # how long emptying the write-ahead log waits for other readers; other writers wait meanwhile
 SWEEP_BUSY_RETRY_S = 300.0      # a sweep whose gold part met a busy gold lock is tried again after this long, not every tick
 
 
@@ -837,13 +838,51 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
     return t
 
 
-def _flush(conn: sqlite3.Connection) -> None:
-    """Fold the write-ahead log into the database and empty it, so the old rows are not left in the -wal file.
-    Best effort: a reader in another process can hold part of the log; its next checkpoint finishes the job."""
+def _flush(conn: sqlite3.Connection) -> bool:
+    """Fold the write-ahead log into the database and empty it, so the old rows are not left in the -wal file. False when
+    another connection held it for longer than ``FLUSH_WAIT_S``: SQLite says that in the answer's first column, not with an
+    error, and the old rows can then still be read in the file."""
+    patience = int(conn.execute("PRAGMA busy_timeout").fetchone()[0])
+    conn.execute(f"PRAGMA busy_timeout={int(FLUSH_WAIT_S * 1000)}")
     try:
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
     except sqlite3.OperationalError:
-        pass
+        return False
+    finally:
+        conn.execute(f"PRAGMA busy_timeout={patience}")
+
+
+def _note_log(conn: sqlite3.Connection, at: float) -> None:
+    """Note in ``meta`` that the log holds deleted rows. Written with the deletion, so a program killed right after it
+    leaves the note; :func:`empty_log` takes it away."""
+    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('wal_pending', ?)", (repr(float(at)),))
+
+
+def empty_log(conn: sqlite3.Connection, at: float) -> bool:
+    """Empty the log and take the note away; when a reader holds the log, note this try (``finish_log`` waits from it)."""
+    done = _flush(conn)
+    with suppress(sqlite3.OperationalError):     # another writer: the note stays, and the log is emptied once more
+        if done:
+            conn.execute("DELETE FROM meta WHERE key='wal_pending'")
+        else:
+            _note_log(conn, at)
+    return done
+
+
+def log_pending(conn: sqlite3.Connection) -> bool:
+    """Deleted rows may still be in the write-ahead log."""
+    return one(conn, "SELECT 1 AS x FROM meta WHERE key='wal_pending'") is not None
+
+
+def finish_log(conn: sqlite3.Connection, at: float) -> None:
+    """Empty a log that an earlier deletion had to leave, at most once per ``SWEEP_BUSY_RETRY_S``."""
+    noted = one(conn, "SELECT value FROM meta WHERE key='wal_pending'")
+    if noted is None:
+        return
+    with suppress(ValueError):
+        if 0 <= at - float(noted["value"]) < SWEEP_BUSY_RETRY_S:
+            return
+    empty_log(conn, at)
 
 
 def _delete_in(conn: sqlite3.Connection, table: str, col: str, values: list) -> int:
@@ -966,6 +1005,7 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
             fg.link_marks(t.names, fg.marks("company", keys=boards), now)
         fg.renew(marks, now)
         resultfeed.drop_rows(conn, feed_ids | resultfeed.named_keys(conn, Forgotten(conn)))
+        _note_log(conn, now)
     if orders is not None:
         done.update(forget_orders.apply_files(conn, orders))
         done["order_files_unread"] = len(orders.unread)
@@ -979,7 +1019,8 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
         done["gold_busy"] = gone["busy"]       # not checked: another gold command held the gold lock (``forget`` exits 1)
         done["gold_locked_out"] = gone["locked_out"]       # 1 then, also when no page was on disk yet
         done["gold_unreadable_folders"] = gone["unreadable_folders"]
-    _flush(conn)
+    if not empty_log(conn, now):
+        done["log_busy"] = 1       # not finished: a reader held the write-ahead log (``forget`` exits 1)
     if log is not None:
         log.write({"event": "forget", "type": t.etype, "mark": (fg.marks(t.etype, [t.query]) or [None])[0], **done})
     if orders is not None and orders.unread:      # named to the person, never in the log
@@ -1144,12 +1185,15 @@ def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | Non
             conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep_age', ?)", (repr(float(now)),))
             conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep', ?)", (j(total),))
             conn.execute("DELETE FROM meta WHERE key IN ('sweep_pending', 'sweep_busy_at', 'sweep_busy_since')")
+        if any(report.values()):
+            _note_log(conn, at)
+        unfinished = log_pending(conn)      # also an earlier deletion's
+    if unfinished:
+        empty_log(conn, at)
     logged = {**report, **({"gold_unreadable_folders": len(gold_not_read)} if gold_not_read else {}),   # a count, no name
               **({"gold_busy": 1} if first_busy else {})}       # once per run of busy sweeps
-    if any(logged.values()):
-        _flush(conn)
-        if log is not None:
-            log.write({"event": "retention_sweep", **logged})
+    if any(logged.values()) and log is not None:
+        log.write({"event": "retention_sweep", **logged})
     if gold_busy:
         report = {**report, "gold_busy": 1}
     if gold_not_read:   # named to the person (``run`` prints them), never logged or stored: a folder's name could be anything
@@ -1207,9 +1251,11 @@ def sweep_preview(conn: sqlite3.Connection, policy: Any, now: float) -> dict:
 def sweep_if_due(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | None = None,
                  home: Path | None = None, *, at: float | None = None) -> dict | None:
     """Run :func:`sweep` when ``retention.sweep_every_s`` (default one hour) has passed since the last one, and, after a
-    sweep that met a busy gold lock, ``SWEEP_BUSY_RETRY_S`` since that one."""
+    sweep that met a busy gold lock, ``SWEEP_BUSY_RETRY_S`` since that one. A write-ahead log that a deletion could not
+    empty is tried again here too (``finish_log``), whether a sweep is due or not."""
     every = float(policy.get("retention", "sweep_every_s", default=3600))
     clock = now if at is None else at
+    finish_log(conn, clock)
     last, _ = last_sweep(conn)
     age = last_sweep_age(conn)
     # also due when the time ages go by has moved on that far since: a short session comes to believe a new time after its first tick

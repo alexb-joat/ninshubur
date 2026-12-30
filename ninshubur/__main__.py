@@ -930,10 +930,20 @@ def cmd_sweep(args, app: App) -> int:
     done = erase.sweep(app.conn, app.policy, now, app.ingestor.policy_log, app.home, at=app.now(),
                        offers={o["id"] for o in offers})
     print("removed: " + (", ".join(f"{v} {k}" for k, v in done.items() if v and isinstance(v, int)) or "nothing"))
+    held = erase.log_pending(app.conn)
+    if held:
+        print(_log_held(app), file=sys.stderr)
     if done.get("gold_busy") or done.get("gold_folders_not_read"):
         print("saved gold pages were not all swept; `ninshubur run` tries again", file=sys.stderr)
         return 1
-    return 0
+    return 1 if held else 0
+
+
+def _log_held(app: App) -> str:
+    """What ``forget`` and ``sweep`` say when deleted rows are still in the write-ahead log."""
+    return (f"NOT FINISHED: the rows are deleted, but another program is reading the database, so {db_path(app.home)}-wal may "
+            "still hold their text. `ninshubur run` tries again every few minutes; or close the other program (the page, the "
+            "explorer) and run `ninshubur sweep`")
 
 
 def cmd_forget(args, app: App) -> int:
@@ -1118,7 +1128,9 @@ def cmd_forget(args, app: App) -> int:
             print(f"NOT CHECKED: {f}, lines {', '.join(map(str, bad))}, are not pair lines this version reads; the other lines "
                   "were checked, these were left as they are and may name it. Fix or delete them and run the same forget "
                   "again", file=sys.stderr)
-    return 1 if (done.get("gold_locked_out") or done.get("gold_unreadable") or done.get("gold_unreadable_folders")
+    if done.get("log_busy"):
+        print(_log_held(app), file=sys.stderr)
+    return 1 if (done.get("log_busy") or done.get("gold_locked_out") or done.get("gold_unreadable") or done.get("gold_unreadable_folders")
                  or done.get("gold_pairs_unreadable") or done.get("order_files_not_read")) else 0
 
 
