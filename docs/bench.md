@@ -61,14 +61,14 @@ No time is printed on stdout: the run time goes to stderr, so two runs print the
 
 ## Baseline, `--json`, `--against`
 
-- `ninshubur bench` prints the difference from `tests/samples/bench/baseline.json`, the first run that was recorded.
+- `ninshubur bench` prints the difference from `tests/samples/bench/baseline.json`, the last run recorded with `--write-baseline`.
 - `ninshubur bench --write-baseline` rewrites it. Only a person does that, when a score moved for a reason that was meant.
 - `ninshubur bench --json` prints the same numbers as one object, keys sorted.
 - `ninshubur bench --against FILE` runs the bench and compares it with another run's `--json`. It exits 1 and names each score that
   is worse, or prints `no score worse` and exits 0. Worse means: recall or fields right lower, fields missing, records not planted,
-  decoy records, a person's name in a record, or a request to a page robots.txt closes up, more pages for each record found, or any
+  decoy records, a person's name in a record, or a request to a page robots.txt closes up, more pages for each record found, more pages a recipe matched nothing on, or any
   loss, held URL or stopped site count up. Shares are compared as shares, so a changed manifest does not hide a change. It is
-  checked for the total and for each order both runs have. Bytes and requests are printed and not judged.
+  checked for the total and for each order both runs have. Bytes and requests are not judged.
 - Exit 2 when the file is not a run written by `--json`, or the bench cannot run here.
 
 The self-merge loop uses it as gate 3 of plan "Ninshubur autonomy loop": `bench --json` on main, then `bench --against` that file
@@ -76,5 +76,5 @@ on the branch; not worse on any score. The bench says nothing about the safety g
 
 ## Speed
 
-6.4 to 8.1 seconds on the laptop it was built on (5 runs), over 12 hourly timer runs on 3 simulated days; it stops when nothing is
+6.4 to 8.1 seconds on the laptop it was built on (5 runs), over 3 simulated days of hourly timer runs; it stops when nothing is
 left to read, or after 12 simulated days. Its tests run the whole bench several times, about a minute in all.
