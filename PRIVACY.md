@@ -9,12 +9,12 @@ Ninshubur runs on your computer. It has no server of its own and reports nothing
 the addresses below, and only for the sources, commands and settings you turn on. Each of those hosts sees your
 IP address, and your DNS resolver sees the host names.
 
-Every web request carries a `User-Agent` that names Ninshubur and its version. By default its contact address is
-this project's issue page, not you; change `user_agent` in `config.yaml` to be reached yourself. No login is sent.
-A cookie that a site sets is kept in memory and sent back to that site until the running command or daemon
-stops; it is never written to disk.
+Every web request carries a `User-Agent` that names Ninshubur, by default with its version and this project's issue
+page as the contact address, not you; change `user_agent` in `config.yaml` to be reached yourself. No login is sent.
+A cookie that a site sets is not kept and not sent back, to that site or any other. A page that keeps redirecting
+until its cookie comes back is not read.
 
-### The crawler (`ninshubur run`, `look`, `sources test`, `gold build`)
+### The crawler (`ninshubur run`, `look`, `lookup`, `sources add`, `sources test`, `gold build`)
 
 | Source | Address | What is sent |
 |---|---|---|
@@ -49,7 +49,8 @@ try a page for an order, or install its hourly timer. It runs on Linux only. Whe
   made-up address, to learn how the site answers a missing page. Denied hosts (LinkedIn among them) are never
   visited.
 
-From Mastodon it reads a post's number, date and linked address, never its text or its author. From GitHub it
+From Mastodon it reads a post's number, date and linked address, and whether its account allows being indexed and
+found (`noindex`, `discoverable`), never its text or its author's name. From GitHub it
 reads a repository's full name (owner/name, where the owner is often a person), which the explorer keeps, its home
 page, star count and whether it is a fork or archived.
 
@@ -60,9 +61,10 @@ The model server you set in `llm.local` runs on this computer. `ninshubur embed`
 give it questions about companies. `embed` and the daemon also give it the words of your profiles. Nothing else leaves the computer for a model unless you turn on the `router`
 or `cloud` slot and run `qualify --slot` (see Qualifying).
 
-**One trap:** Ollama serves its cloud models from the same local address. A `llm.local.model` whose name ends
-in `cloud` sends the text to Ollama's servers, and Ninshubur does not notice. Don't choose one;
-`OLLAMA_NO_CLOUD=1` turns them off in Ollama.
+**One trap:** Ollama serves its cloud models from the same local address and sends their text to its own servers.
+Ninshubur refuses such a model as `llm.local.model`, before any text is sent: one with the tag `cloud` or a tag that
+ends in `-cloud`, and one that Ollama itself says runs on another computer. `OLLAMA_NO_CLOUD=1` turns them off in
+Ollama too.
 
 Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
 
@@ -149,7 +151,9 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   too and read again when needed. A name with no letter or digit is refused. A salted hash of the name goes on a forgotten list, so a later crawl does not store it
   again as a person record, or for a company as that company (for a person that includes namesakes); `--lift` takes it off (for a company also the name
   with or without a legal form, and it says which forgotten names it lifted). Deleted rows are overwritten
-  in the database file. `logs/policy.jsonl` records the erasure with a hash and counts, no name. If `forget` is stopped before it is done with the files, or could not read or rewrite one, `ninshubur status` says that it did not finish until you run the same `forget` again or take the name off with `--lift` (the name itself is not kept, so it cannot finish by itself).
+  in the database file. While another program is reading the database, its log file (`ninshubur.db-wal`) can keep the
+  deleted text: `forget` and `sweep` then say `NOT FINISHED` and exit 1, and `ninshubur run --daemon` empties the file
+  later, or you close the other program and run `ninshubur sweep`. `logs/policy.jsonl` records the erasure with a hash and counts, no name. If `forget` is stopped before it is done with the files, or could not read or rewrite one, `ninshubur status` says that it did not finish until you run the same `forget` again or take the name off with `--lift` (the name itself is not kept, so it cannot finish by itself).
   **Which names count as the same person:** capitals and punctuation don't matter, nor whether an accented letter is stored as one character or as a letter and its accent mark, and neither does a title or
   form of address (the usual ones) before a name of two or more words ("Dr. Max Weber", "Herr Max Weber" and "Max
   Weber" are one), nor a bracket of pronouns. A title written as two or three capitals may be initials, so it is not
@@ -244,7 +248,9 @@ All of it is in your data folder (`~/.ninshubur` unless you set another).
 |---|---|---|
 | `ninshubur.db`, person records | the fields under Person data | 12 months after the last sighting |
 | `ninshubur.db`, items | posting and comment titles and texts, Hacker News usernames | **no limit** (of the comments in the hiring threads only job ads and requests to hire are stored, as far as the filter tells them apart; a recognised self-offer stored earlier is kept until you run `ninshubur sweep` and agree, or `forget` its writer) |
+| `ninshubur.db`, order records and their older values | the fields your order asked for, which can hold a name | **no limit**; `ninshubur forget person` deletes or edits the rows that name the person (see Erasure in orders) |
 | `ninshubur.db`, snapshots | earlier copies of what a source listed | 30 days; the newest of each source stays |
+| `ninshubur.db`, quarantine entries | codes and hashes, no text | 90 days |
 | `ninshubur.db`, suggestions, feedback, qualify answers | your notes and Ninshubur's texts; a suggestion can give a Hacker News username | no limit (the name of a swept or forgotten person record is replaced) |
 | `ninshubur.db`, other tables | link addresses, `robots.txt` texts, the hashed forgotten list | no age limit |
 | `backups/` | older versions of your profiles, orders and recipes | until you delete them |
