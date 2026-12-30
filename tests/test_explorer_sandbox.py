@@ -192,6 +192,20 @@ def test_the_sandbox_cannot_read_home_or_reach_the_network_and_the_control_can(h
     assert r["inside"]["internet"] == "unreachable" and r["inside"]["loopback"] != "reached"
 
 
+FENCED = {"paths": {}, "loopback": "refused", "internet": "unreachable", "env": []}
+
+
+@pytest.mark.parametrize("found,fenced", [({}, True), ({"loopback": "reached"}, False), ({"internet": "reached"}, False),
+                                          ({"paths": {"/x": "readable"}}, False), ({"paths": {"/x": "interpreter only"}}, True),
+                                          ({"env": ["A_KEY"]}, False)])
+def test_each_hole_alone_makes_the_self_test_say_not_fenced(monkeypatch, quick_listener, found, fenced):
+    """What the probe found inside is invented; the listener and the control are real. A reached listener on 127.0.0.1 did not
+    count until 30 Dec 2026: its condition stood in a comment."""
+    monkeypatch.setattr(Sandbox, "run", lambda self, code, *a, **k: json.dumps(FENCED | found).encode())
+    r = Sandbox().self_test([])
+    assert r["control_ok"] and r["fenced"] is fenced
+
+
 @needs_bwrap
 def test_no_secret_enters_the_sandbox(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-real")

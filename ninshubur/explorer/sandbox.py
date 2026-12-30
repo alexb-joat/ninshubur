@@ -267,8 +267,8 @@ class Sandbox:
             stop.set()
             srv.close()
             t.join(timeout=6)
-        fenced = (not any(v == "readable" for v in inside["paths"].values())  # "interpreter only" is fenced and inside["loopback"] != "reached"
-                  and inside["internet"] == "unreachable" and not set(inside["env"]) - HARMLESS_ENV)
+        fenced = (not any(v == "readable" for v in inside["paths"].values())  # "interpreter only" is fenced
+                  and inside["loopback"] != "reached" and inside["internet"] == "unreachable" and not set(inside["env"]) - HARMLESS_ENV)
         works = control.get("loopback") == "reached" and "NINSHUBUR_PROBE" in control.get("env", [])
         return {"inside": inside, "control": control, "fenced": fenced, "control_ok": works, "prefix": self.prefix}
 
