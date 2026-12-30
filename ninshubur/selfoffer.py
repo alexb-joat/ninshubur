@@ -209,3 +209,92 @@ def offer_words(text: str | None) -> str | None:
 
 def is_self_offer(text: str | None) -> bool:
     return offer_words(text) is not None
+
+
+# --- which comments are stored at all ----------------------------------------------------------------------------------------
+# Below, the question is turned round: a comment stays only when it is clearly a company's job ad or a request to hire.
+_WORKBOX = (r"(?:jobs?|careers?|hiring|hr|rh|talento?|recruit\w{0,9}|recrut\w{0,9}|apply|people|team|work|bewerbung\w{0,2}|karriere"
+            r"|empleo|vagas|praca|posao|lavoro|kariera|interns?|join)")
+_TRADE = r"(?:engineer|developer|designer|programmer|artist|manager|analyst|technician|writer)"
+# What somebody who hires writes.
+_AD = re.compile("|".join((
+    r"\b" + _WORKBOX + r"@|/(?:careers|jobs|vacanc\w+|join|karriere|stellen)\b|\b(?:careers|jobs)\.",
+    r"\b(?:we|[A-Z]\w+ (?:is|are))(?:['’]re)?(?: are| is)?(?: now| still| also| currently)? (?:hiring|recruiting|looking for|seeking|searching for)\b",
+    r"\bstill hiring\b|^hiring\b|\bnow hiring\b|\bwe (?:need|want|seek)\b|\bjoin (?:us|our)\b|\bwork with us\b",
+    r"\bour (?:team|company|startup|client)\b.{0,60}\b(?:needs|seeks|is (?:hiring|growing|looking))\b",
+    r"\b(?:send|submit|email|include) (?:us )?(?:your|a|an) (?:short )?(?:cv|r[ée]sum[ée]|letter|application|portfolio)\b",
+    r"\bto apply\b|\bapply (?:at|by|here|before|via|to|on|through|now)\b|\bapply:",
+    r"\b(?:closing date|vacanc(?:y|ies)|open (?:roles?|positions?)|job openings?|visa sponsorship (?:available|offered|possible))\b",
+    r"(?<!that )(?<!who )(?<!body )(?<!anyone )(?<!you )\b(?:seeks|needs)\b.{0,40}\b" + _TRADE + r"\b|\b" + _TRADE + r" wanted\b(?!\?)",
+    r"\(m/w/d\)|\bwir suchen\b|\bstell(?:t|en) ein\b|\bbewerb\w+|\brecrut(?:e|ons|ement)\b|\benvoyez\b.{0,20}\bcv\b",
+    r"\bnous (?:cherchons|recherchons|embauchons)\b|\bbuscamos\b|\bcontratamos\b|\benv[ií]a (?:tu|su)\b|\bprocuramos\b|\bempresa procura\b",
+    r"\bcandidaturas\b|\bcerchiamo\b|\bassumiamo\b|\binviare cv\b|\bwij zoeken\b|\bvacature\b",
+    r"\bкомпания\b.{0,40}\bищет\b|\bищем\b|\bвакансия\b|\bв (?:нашу )?команду\b|\bоткликайтесь\b|\bрезюме на\b",
+    r"\bшукаємо\b|\bкомпанія\b.{0,30}\bшукає\b|\bнадсилайте\b|\bвакансія\b|\bтражимо\b|\bзапошљава\w*",
+    r"\bzapošljava\w*|\btražimo\b|\bprijave na\b|\bzatrudni\w+|\bszukamy\b|\bposzukujemy\b|\bCV na adres\b|招聘|诚聘|我们.{0,6}招",
+)), re.IGNORECASE)
+# What a company's line of fields has and a person's rarely has. "Full-time" and "Remote US" are in both, so they say nothing.
+_POST = re.compile(r"\b(?:visa|sponsor\w*|equity|salary|multiple roles|we|our|YC [WSF]\d\d|CDI|somos|мы|ми)\b"
+                   r"|[$€£]\s?\d|\d\s?k\b|\b(?:EUR|USD|GBP|CHF|NOK)\b", re.IGNORECASE)
+_CVISH = re.compile(r"\b\d+\+? ?(?:years|yrs)\b(?! of exp\w* (?:needed|required))|\b(?:eur|usd|gbp|[$€£])\s?/\s?(?:h|d)"
+                    r"|(?:\bper|\ban?|/) ?(?:hour|hr|day)\b|github\.com/|\b(?:r[ée]sum[ée]|portfolio|cv)\s*:", re.IGNORECASE)
+# The writer speaks as one person.
+_FIRST = re.compile(r"\b(?:i['’]m|i am|i have|i can|i do|i['’]ve|i['’]d|me|my|mine|ich|mir|je|mon|ma|mes|yo|soy|busco|mi|eu|sou|я|мне|мой|моя"
+                    r"|мене|мені|jestem|sam|мој|moj|suche|cherche|procuro|cerco|ищу|шукаю|szukam|tražim|тражим)\b|我(?!们)", re.IGNORECASE)
+_WORKWORD = (r"(?:trabajo|empleo|trabalho|emprego|vaga|est[áa]gio|pr[áa]cticas|travail|emploi|poste|stage|job|stelle|arbeit|anstellung"
+             r"|praktikum|auftr[aä]g\w*|работ\w*|подработк\w*|вакансию|роботу|підробіток|posao|posla|посао|посла|prac[yęa]|zlece\w*"
+             r"|lavoro|impiego|werk|baan)\b")
+# Work, a team or a client is sought, or work was lost, by one person or by several. "We" doesn't make that an ad.
+_NEEDS_WORK = re.compile("|".join((
+    r"\b(?:needs?|wants?|seeks?|seeking|find|(?:looking|searching|hunting) for)\s+" + _FREE + r"{0,4}?"
+    r"(?:work|jobs?|gigs?|employment|roles?|positions?|internships?|clients?|customers|projects?|contracts?)\b(?![-/\w])"
+    r"(?!\s+(?:permits?|visas?|models?|[\w-]{1,30}(?:er|or|ist|ant|ian|lead)s?)\b)",
+    r"\b(?:looking|searching|hunting) for (?:an?|my|our|the) (?:[\w-]{1,30} ){0,3}?(?:team|company|startup|employer|challenge|workplace|home)\b",
+    r"\b(?:was|were|got|been|am|are|is|just) (?:just |recently |all )?(?:cut|let go|made redundant|axed|sacked|unemployed|out of work)\b|\blaid off\b",
+    r"\bhir(?:e|ing) (?:me|us|nobody|no one)\b|\bnot hiring\b|\bfor hire\b|\bstay together\b|\bbetween jobs\b",
+    r"\bopen to (?:work|offers|opportunit\w+)\b|\bnotice period\b",
+    r"\b(?:suchen?|busc(?:o|amos)|procur(?:o|amos)|cherch(?:e|ons)|cerc(?:o|hiamo)|zoek(?:en)?|brauchen?|necesit(?:o|amos)|precis(?:o|amos) de"
+    r"|ищ(?:у|ем)|шука(?:ю|ємо)|нуж(?:ен|на|но|ны)|потріб(?:ен|на|но)|szuka(?:m|my)|potrzebuj\w{1,3}|traži(?:m|mo)|тражи(?:м|мо)|treba (?:mi|nam))"
+    r"\s+(?:\w+\s+){0,2}?" + _WORKWORD + "|找工作|求职|接外包",
+)), re.IGNORECASE)
+_NO_JOB = r"(?!.{0,30}\b(?:job|role|position|work|gig|internship|opportunity|mentor|seat|team|company|startup)\b)"
+_REQUEST = re.compile("|".join((
+    r"\bseeking\s+freelancers?\b",
+    r"\b(?:i|we)(?:['’]m|['’]re| am| are)? (?:need|want to hire|looking for|searching for|seeking|after) (?:an?|some|someone|somebody)\b" + _NO_JOB,
+    r"^(?:looking for|seeking|need|wanted:?|searching for) (?:an?|some\w*) " + _NO_JOB,
+    r"\b(?:recommend|know|is there) (?:an?|some|any)\w* (?:person|freelancer|agency|developer|designer|firm|company|one|body)\b",
+    r"\b(?:our|my|a) budget\b|\bbudget\b.{0,20}\d|\bpaid per\b|\bwe(?:['’]d| would| will|['’]ll) pay\b|\bfixed price please\b",
+    r"\bich brauche\b|\bje cherche un (?:développeur|graphiste|freelance)\b|\bnecesito (?:un|una|a)\b|\bpreciso de\b|\bнужен\b|\bпотрібен\b",
+    r"\btreba (?:mi|nam)\b|\bpotrzebuj\w+\b|\bpresupuesto\b|找人|预算",
+)), re.IGNORECASE)
+# "Need a site? I build them": the question of somebody who offers, and the words that go with one.
+_HAND = re.compile(r"^(?:need|looking for|want)\b[^.?]{0,60}\?|\?\s*(?:i|we|that is|that['’]s)\b.{0,40}\b(?:do|can|am|have)\b"
+                   r"|\bif (?:you|any\w*|your team)\b", re.IGNORECASE)
+_BOAST = re.compile(r"\bmy (?:cv|r[ée]sum[ée]|portfolio|rates?|github|services?|reel|background|skills)\b|\bcv:|\brates\b"
+                    r"|\bavailable (?:from|now|immediately)\b|\b\d+\+? (?:years|yrs)\b(?! old)"
+                    r"|\bi (?:can (?:start|help|build|do|work|take)|offer|speciali[sz]e|build|make|design|translate|consult|fix)\b", re.IGNORECASE)
+
+
+def sort_comment(text: str | None) -> str:
+    """``ad`` (a company's job ad), ``request`` (somebody wants to hire) or ``neither``. Only the first two are stored, and a
+    comment that leaves a doubt is ``neither``: a wrong drop loses a post that is still public, a wrong keep stores a person."""
+    from .adapters.hn import company_of
+
+    text = (text or "").strip()
+    if not text:
+        return "neither"
+    if _WANTED.match(text):
+        return "request"
+    ad, one_person = _AD.search(text), _FIRST.search(text)
+    offer = offer_words(text)
+    if offer and not (ad and not one_person and _OWN.fullmatch(offer)):  # a bare address says nothing against a clear ad
+        return "neither"
+    if _NEEDS_WORK.search(text):
+        return "neither"
+    if ad and not one_person:
+        return "ad"
+    if (ad or not one_person and _POST.search(text)) and company_of(text) and not _CVISH.search(text):
+        return "ad"
+    if _REQUEST.search(text) and not _HAND.search(text) and not _BOAST.search(text):
+        return "request"
+    return "neither"

@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Of the comments in the hiring threads only a company's job ad and a request to hire are stored; the rest leaves a count.
+Every comment here is invented."""
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from ninshubur.selfoffer import sort_comment
+
+ADS = [
+    "Fernwick Labs | Backend Engineer | Remote (EU) | Full-time | We build timetables for ferries. Apply: jobs@fernwick.example",
+    "Oriel Grid | Data Engineer | Oslo | ONSITE | 700-850k NOK | Python, Airflow. Contact hanne@orielgrid.example",
+    "We're hiring two firmware engineers in Eindhoven: https://copperline.example/careers",
+    "Tern & Vale is looking for a technical writer in Cork. Send your CV to people@ternvale.example",
+    "Wir suchen eine Entwicklerin (m/w/d) in Bremen. Bewerbung an jobs@hafenwerk.example",
+    "Buscamos una persona de soporte en Bilbao. Envía tu CV a empleo@riaverde.example",
+    "Компания «Пример» ищет инженера в Казань, резюме на hr@primer.example",
+]
+REQUESTS = [
+    "SEEKING FREELANCER | Remote | Shopify theme fixes, two weeks | ops@larkmere.example",
+    "Looking for someone to move our shop to a new host. Our budget is 900 EUR.",
+    "Can anybody recommend a freelancer for a small logo?",
+]
+NEITHER = [
+    "",
+    "Great thread, thanks.",
+    "Is anyone else finding this month's thread shorter than usual?",
+    "Ada Invented | Designer | Lisbon | Remote US, full-time",
+    "Ada Invented | Backend engineer | Remote | Python, Go, 9 years",
+    "Contractor | React, Node | EU hours | 60 EUR/h",
+    "Ten years of COBOL, mainframes and patience. ada@example.org",
+    "Looking for a team that needs a Go developer. 8 years.",
+    "Our team was cut and we want to stay together, three mobile devs. trio@example.org",
+    "We are hiring nobody, we are two devs who need work. duo@example.org",
+    "Need a website? I build them. My portfolio is at ada.example",
+    "Suche Stelle als Entwickler in Köln, Bewerbungsunterlagen auf Anfrage. ada@example.org",
+    "Necesito un trabajo de programador, tengo experiencia. ada@example.org",
+    "Potrzebuję pracy, testuję aplikacje. ada@example.org",
+    "Ищу работу, верстаю сайты, резюме на ada@example.org",
+    "Hledám práci, dělám weby. ada@example.org",
+]
+
+
+@pytest.mark.parametrize("text", ADS)
+def test_a_job_ad_is_an_ad(text):
+    assert sort_comment(text) == "ad"
+
+
+@pytest.mark.parametrize("text", REQUESTS)
+def test_a_request_to_hire_is_a_request(text):
+    assert sort_comment(text) == "request"
+
+
+@pytest.mark.parametrize("text", NEITHER)
+def test_anything_else_or_a_doubt_is_neither(text):
+    assert sort_comment(text) == "neither"
+
+
+@pytest.mark.parametrize("words", ["-", "a ", "1 ", "I ", "we need ", "our team ", "looking for a ", "Seeks ", "@a", "a@b.c ", "ищу ", "+1 (", "| "])
+def test_a_hostile_comment_is_sorted_quickly(words):
+    """20,000 characters, five times what a stored comment holds."""
+    text, took = words * (20000 // len(words)), []
+    for _ in range(3):
+        start = time.process_time()
+        sort_comment(text)
+        took.append(time.process_time() - start)
+    assert min(took) < 0.8
