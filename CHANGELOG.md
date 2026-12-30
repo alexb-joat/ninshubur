@@ -97,7 +97,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 ### Fixed
 
 - `ninshubur explore stop` halts `explore reach` too, also in the middle of a run. Reach watched only the STOP file of all fetching.
-- `ninshubur explore check` says NOT fenced when the sandbox can reach a listener on 127.0.0.1. That test stood inside a comment since 26 Nov, so only the printed row showed it, not the verdict.
+- `ninshubur explore check` says NOT fenced when the sandbox can reach a listener on this computer (its loopback address). That test stood inside a comment since 26 Nov, so only the printed row showed it, not the verdict.
 - `robots.txt` rules read while the machine's clock was ahead are read again once it is right. They were kept until that later day had passed.
 - A `303` answer to a POST is followed with a GET that carries no body, or not at all by an adapter that may only POST (Workday). The search was posted a second time.
 - `Retry-After` on a redirect is waited out before the next hop; it was read only on 429 and 503 answers.
