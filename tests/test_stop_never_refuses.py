@@ -63,6 +63,10 @@ def broken(request, places):
     if request.param in NEEDS_POSIX and not POSIX_USER:
         pytest.skip("needs file modes that hold")
     BROKEN[request.param](places[0] / ".env")
+    if request.param == "folder":  # macOS can't name the folder you stand in either, when it can't be searched
+        def getcwd():
+            raise PermissionError(13, "Permission denied")
+        request.getfixturevalue("monkeypatch").setattr(os, "getcwd", getcwd)
     return places
 
 

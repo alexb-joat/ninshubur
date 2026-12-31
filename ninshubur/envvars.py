@@ -31,6 +31,14 @@ def _value(raw: str) -> str:
     return re.split(r"\s#", raw, maxsplit=1)[0].strip().strip('"').strip("'")
 
 
+def _full(path: Path) -> Path:
+    """The path from the root on, or as it is: macOS can't name the working folder when that can't be searched."""
+    try:
+        return path.absolute()
+    except OSError:
+        return path
+
+
 def load_dotenv(path: Path = Path(".env"), only: frozenset[str] | None = None) -> int:
     """Load KEY=VALUE lines; never override variables already set. Returns count loaded. ``only``: leave every other name
     in the file. Raises ConfigError, which never quotes a line, for a file that is there and cannot be read, also when
@@ -45,12 +53,12 @@ def load_dotenv(path: Path = Path(".env"), only: frozenset[str] | None = None) -
     except (FileNotFoundError, NotADirectoryError):
         return 0
     except UnicodeDecodeError as e:
-        raise ConfigError(f"cannot read {path.absolute()}: {not_utf8(e)}") from None  # the cause holds the file's own bytes
+        raise ConfigError(f"cannot read {_full(path)}: {not_utf8(e)}") from None  # the cause holds the file's own bytes
     except OSError as e:
-        raise ConfigError(f"cannot read {path.absolute()}: {e.strerror or type(e).__name__}; make the file readable for you, or run "
+        raise ConfigError(f"cannot read {_full(path)}: {e.strerror or type(e).__name__}; make the file readable for you, or run "
                           "ninshubur from another folder") from None
     if "\0" in text:  # no variable can hold one; UTF-16 without its mark reads like this
-        raise ConfigError(f"cannot read {path.absolute()}: it holds a NUL byte; save the file again as UTF-8 text")
+        raise ConfigError(f"cannot read {_full(path)}: it holds a NUL byte; save the file again as UTF-8 text")
     n = 0
     for line in text.splitlines():
         line = line.strip()
