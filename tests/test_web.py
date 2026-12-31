@@ -727,3 +727,13 @@ def test_no_write_of_the_page_replaces_a_file_it_cannot_read(page, data, name, d
         assert status < 600 and b"Traceback" not in raw
         assert (data / name).read_bytes() == damage, (path, raw[:300])
         assert status != 200 or (path, name) not in {("/api/source", "config.yaml"), ("/api/settings", "settings.yaml")}
+
+
+def test_the_page_starts_without_asking_for_this_computers_name(tmp_path, monkeypatch):
+    """Python's web server looks the name up before it listens, which can take half a minute on macOS."""
+    def getfqdn(*_):
+        raise AssertionError("asked for the name")
+    monkeypatch.setattr(socket, "getfqdn", getfqdn)
+    site = web.Site(tmp_path, 0)
+    assert site.port and site.server_name == "127.0.0.1"
+    site.server_close()

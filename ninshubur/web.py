@@ -32,6 +32,7 @@ import html
 import json
 import re
 import secrets
+import socketserver
 import sqlite3
 import sys
 import time
@@ -210,6 +211,11 @@ class Site(ThreadingHTTPServer):
         pkg = resources.files("ninshubur").joinpath("static")
         self.index = pkg.joinpath("index.html").read_text(encoding="utf-8")
         self.files = {path: (pkg.joinpath(name).read_bytes(), ctype) for path, (name, ctype) in STATIC.items()}
+
+    def server_bind(self) -> None:
+        """Without the lookup of this computer's name that HTTPServer does here: it can take half a minute on macOS."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request, client_address) -> None:
         """A client that left (reset, broken pipe, a stalled read that timed out) is not an error of this page: the standard
