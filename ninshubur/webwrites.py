@@ -143,7 +143,8 @@ def source_route(site: Site, body: dict) -> tuple[int, dict]:
     lines = [first,
              f"Writes `enabled: {'true' if enable else 'false'}` for {name} in config.yaml and logs a line in logs/policy.jsonl."]
     if enable and row and row["health"] not in ("ok", "suspect", "disabled"):
-        until = "its trust block's reviewed_at is renewed" if row["health"] == "review_overdue" else f"`ninshubur sources review {name} --clear`"
+        until = (f"its trust block's reviewed_at is renewed and `ninshubur sources test {name}` has passed"
+                 if row["health"] == "review_overdue" else f"`ninshubur sources review {name} --clear`")
         lines.append(f"A quarantine stays: {name} is still {row['health']} ({clean(row['health_reason'] or '-', 120)}), so it fetches nothing until {until}.")
     elif not enable:
         lines.append("Its health and any quarantine stay on record.")
@@ -284,12 +285,30 @@ def _existing(home, oid: Any) -> tuple[orders.Order | None, str, str | None]:
     return order, digest, None
 
 
+def _without_lone_parts(data: dict) -> dict:
+    """The form's order without the ``parts`` of a field that shares no label any more, because the field beside it was removed on the page.
+    Whether two labels are the same is decided here, as the loader does, and not in the page's script. The rest is the loader's to refuse."""
+    from .explorer.parts import shared
+    from .explorer.shown import words
+    how = data.get("how")
+    block = how.get("structured") if isinstance(how, dict) else None
+    parts, labels = (block.get("parts"), block.get("labels")) if isinstance(block, dict) else (None, None)
+    if not isinstance(parts, dict) or not isinstance(labels, dict):
+        return data
+    said = {n: dict.fromkeys(words(x) for x in ([xs] if isinstance(xs, str) else xs) if isinstance(x, str))
+            for n, xs in labels.items() if isinstance(xs, str | list)}
+    both = {n for names in shared(said).values() for n in names}
+    kept = {n: p for n, p in parts.items() if n in both or n not in labels}
+    block = {**{k: v for k, v in block.items() if k != "parts"}, **({"parts": kept} if kept else {})}
+    return {**data, "how": {**how, "structured": block}}
+
+
 def _form_order(data: Any, state: str) -> tuple[orders.Order | None, str | None]:
     """The page's form as a checked order in ``state`` (the form never sets the state), or why not. Nothing is coerced here: the
     loader refuses a wrong type, an unknown key or a size over its limit with one plain line."""
     if not isinstance(data, dict):
         return None, "send the order as a mapping of its keys"
-    plain = {k: v for k, v in data.items() if k != "state"}
+    plain = _without_lone_parts({k: v for k, v in data.items() if k != "state"})
     try:
         text = yaml.safe_dump({**plain, "state": state}, sort_keys=False, allow_unicode=True)
         return orders.parse(text, file_id=plain.get("id") if isinstance(plain.get("id"), str) else None), None
@@ -419,9 +438,24 @@ def _site_lines(facts: dict, rungs: dict[str, str]) -> str:
     return ", ".join(parts)
 
 
+def _queues_nothing(facts: dict) -> str:
+    """Why an apply would queue no URL: the order names no site, or each one it names is known already or refused."""
+    if not facts["urls"]:
+        return ("queues no URL (the order names no site; its search terms are asked by the explorer's reach step)" if facts["search"]
+                else "queues no URL (the order names no site and no search term)")
+    codes = [u["code"] or "?" for u in facts["urls"]]
+    known, others = codes.count("already_known"), sorted({c for c in codes if c != "already_known"})
+    parts = [f"{known} {'is' if known == 1 else 'are'} already known"] if known else []
+    if others:
+        n = len(codes) - known
+        parts.append(f"{n} {'is' if n == 1 else 'are'} refused ({', '.join(others)})")
+    return "queues no new URL: " + ", ".join(parts)
+
+
 def order_apply_route(site: Site, body: dict) -> tuple[int, dict]:
     """Start the order: write its file as running, check its schema, queue its sites through the frontier's own door (the gate and the
-    ladder decide, as for any URL). The same steps as ``ninshubur order apply --yes``."""
+    ladder decide, as for any URL). The same steps as ``ninshubur order apply --yes``. On an order that runs already the file stays as it
+    is and its sites are offered again, so one added since is queued."""
     now = site.now()
     order, cur, _digest, bad = _order_target(site, body)
     if bad:
@@ -450,11 +484,13 @@ def order_apply_route(site: Site, body: dict) -> tuple[int, dict]:
             conn.close()
     c = facts["counts"]
     first = _first_run(site)
-    lines = [f"writes {orders.ORDERS_DIR}/{shown.path.name}" + (" (backup kept)" if cur else " (a new file)") + ", state running",
+    lines = [(f"changes no file: {orders.ORDERS_DIR}/{shown.path.name} already holds this, state running" if shown.nothing else
+              f"writes {orders.ORDERS_DIR}/{shown.path.name}" + (" (backup kept)" if cur else " (a new file)") + ", state running"),
              f"registers schema {schema['id']}, {len(schema['fields'])} fields",
              (f"queues {c['urls']} URLs on {c['sites']} sites: {_site_lines(facts, rungs)}" if c["urls"]
-              else "queues no URL (the order names no site; its search terms are asked by the explorer's reach step)"),
-             f"adds one audit line: this page, the time and the note ({note})"]
+              else _queues_nothing(facts)),
+             "adds no audit line, and keeps no note: the file does not change" if shown.nothing
+             else f"adds one audit line: this page, the time and the note ({note})"]
     extra = {"before": shown.before, "writes": lines, "forecast_lines": facts["forecast_lines"], "first_run": first, "cannot": facts["cannot"],
              "counts": c, "diff": shown.diff}
     if not _confirmed(body):
@@ -465,7 +501,8 @@ def order_apply_route(site: Site, body: dict) -> tuple[int, dict]:
     out = orders.apply(running, home=site.home, expect=expect, now=now, note=note)
     if out.refusals or out.error:
         return _order_failed(out)
-    result: dict[str, Any] = {"change": out.record["id"], "id": order.id, "state": "running", "first_run": first}
+    change = out.record["id"] if out.record else None    # None: the order runs already and its file holds this; its sites are offered again
+    result: dict[str, Any] = {"change": change, "id": order.id, "state": "running", "first_run": first, "hash": out.after}
     try:
         q = ordercli._queue(running, site.home, now)
     except (PolicyError, OSError, sqlite3.Error) as e:
@@ -476,7 +513,7 @@ def order_apply_route(site: Site, body: dict) -> tuple[int, dict]:
     for o in q.not_queued:
         tally[o.code or "?"] = tally.get(o.code or "?", 0) + 1
     left = ", ".join(f"{k} {v}" for k, v in sorted(tally.items()))
-    done = [f"{order.id} is running (change #{out.record['id']}).",
+    done = [f"{order.id} is running (change #{change})." if change is not None else f"{order.id} was running already; its file did not change.",
             f"Queued {len(q.queued)} URLs on {len(q.sites)} sites" + (f"; not queued: {left}" if tally else "") + ".",
             f"The first run is the explorer's next timer run{f', due about {first}' if first else ''}."]
     return _ok(f"Applied “{clean(order.title, 80)}”", done, written=True, queued={"urls": len(q.queued), "sites": len(q.sites), "not_queued": tally}, **result)
@@ -522,10 +559,13 @@ def order_resume_route(site: Site, body: dict) -> tuple[int, dict]:
 
 
 def order_undo_route(site: Site, body: dict) -> tuple[int, dict]:
-    """Put back the file an order change replaced (the latest not undone, or ``change``). Refused if the file changed since."""
+    """Put back the file an order change replaced (the latest not undone, or ``change``). Refused if the file changed since.
+    The write needs ``change``, the number the preview showed, so that it never undoes another one."""
     ident = body.get("change")
     if ident is not None and type(ident) is not int:
         return _refuse("the change to undo is a whole number", 422)
+    if ident is None and _confirmed(body):
+        return _refuse("preview first: the undo needs the number of the change the preview showed", 422)
     now = site.now()
     pre = orders.undo(ident, home=site.home, write=False, now=now)
     if pre.refusals or pre.error:
@@ -539,7 +579,7 @@ def order_undo_route(site: Site, body: dict) -> tuple[int, dict]:
     if out.refusals or out.error:
         return _order_failed(out)
     return _ok(f"Undid change #{out.target}", [f"The file is as it was before change #{out.target} (change #{out.record['id']})."], written=True,
-               change=out.record["id"], undoes=out.target, state=out.record.get("state"))
+               change=out.record["id"], undoes=out.target, state=out.record.get("state"), id=out.record.get("order"), before=out.before, hash=out.after)
 
 
 def _try_view(res: dict, order: orders.Order) -> dict:

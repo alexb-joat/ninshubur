@@ -234,6 +234,38 @@ def test_watch_refusals(cli, home):
     assert "newco" not in out
 
 
+DAMAGED = {"another character set": "acme-jobs:\n- {board: keepme, from: André}\n".encode("cp1252"),
+           "UTF-16": "acme-jobs:\n- {board: keepme}\n".encode("utf-16"),
+           "broken YAML": b"acme-jobs:\n- {board: keepme\n- [\n",
+           "a list": b"- keepme\n",
+           "one bad entry": b"acme-jobs:\n- {board: keepme}\n- {board: 'not a name'}\n"}
+
+
+@pytest.mark.parametrize("damage", DAMAGED)
+def test_a_boards_file_that_cannot_be_read_is_never_written_over(cli, home, monkeypatch, damage):
+    """A write puts back only the boards that were read, so with one entry unread every such board would be lost."""
+    monkeypatch.setattr("ninshubur.boardcmd._preview", lambda *a: pytest.fail("the board was fetched before the file was read"))
+    ids = _seed(home, ("greenhouse", "newco"))
+    (home / OVERLAY).write_bytes(DAMAGED[damage])
+    for args in (("--watch", str(ids["newco"]), "--yes", "--replay", str(SAMPLES)), ("--unwatch", "keepme")):
+        code, out = cli("sources", "boards", *args)
+        line = out.splitlines()[-1]
+        assert code == 2 and line.startswith(f"refused: {home / OVERLAY} ") and "nothing was written" in line, out
+        assert "Traceback" not in out and (home / OVERLAY).read_bytes() == DAMAGED[damage]
+    assert not (home / "logs" / "boards.jsonl").exists()
+
+
+def test_a_boards_file_damaged_during_the_question_is_not_written_over(cli, home, monkeypatch):
+    ids = _seed(home, ("greenhouse", "newco"))
+
+    def preview(*a):
+        (home / OVERLAY).write_bytes(DAMAGED["another character set"])
+        return 1, [], None
+    monkeypatch.setattr("ninshubur.boardcmd._preview", preview)
+    code, out = cli("sources", "boards", "--watch", str(ids["newco"]), "--yes")
+    assert code == 2 and "nothing was written" in out and (home / OVERLAY).read_bytes() == DAMAGED["another character set"]
+
+
 def test_scan_stored_backfills_without_fetching(cli, home):
     code, _ = cli("run", "--replay", str(SAMPLES))
     assert code == 0

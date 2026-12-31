@@ -76,6 +76,12 @@ _ROWS = (
     _s("robots_crawl_delay", "fetch",
        "robots.txt asks for a Crawl-delay over 600 s, more than Ninshubur waits between two requests: the site's own answer, "
        "like a Disallow, so each request is refused and a site the explorer stopped for it is not reopened by itself."),
+    _s("retry_after", "fetch",
+       "the host's Retry-After asks to be left alone for more than 600 s: its requests are refused until that time, and no site is "
+       "stopped or loses a try for it."),
+    _s("waits_unreadable", "fetch",
+       "the stored Retry-After waits (explorer/pace.db) can't be read, so no host is asked until they can; no host said to "
+       "wait, and no site is stopped or loses a try for it."),
     _s("resume_cap", "stopcodes", "a site was reopened up to its cap and stopped again for the same reason: Alex decides."),
     _s("ssrf_connect", "explorer/gate", "a site's name resolved to a private or reserved address at connect time."),
     _s("ssrf_redirect", "explorer/gate", "a redirect pointed at a private address or a port other than 443."),
@@ -86,7 +92,8 @@ _ROWS = (
     _s("cert_error", "explorer/ladder",
        "the certificate did not verify. A captive Wi-Fi page causes this too, but so does an interception; it is not told apart, so it stays."),
     _s("decompression_bomb", "explorer/ladder", "the answer expanded far past its size: an attack on the parser."),
-    _s("body_too_large", "explorer/ladder", "the answer was larger than the byte cap."),
+    _s("body_too_large", "explorer/ladder", "the answer was larger than the byte cap. It refuses a feed; the explorer "
+       "now refuses only the page, so an explorer site with this reason was stopped by an earlier version."),
     _s("invalid_utf8", "explorer/ladder", "the page was not valid UTF-8."),
     _s("parser_timeout", "explorer/ladder", "the page took the parser past its time limit."),
     _s("parser_memory", "explorer/ladder", "the page took the parser past its memory limit."),
@@ -213,7 +220,8 @@ def requeue_site(fr, site: str, code: str, resumes: int, now: float) -> int:
     with fr.conn:
         fr.conn.execute("UPDATE explorer_sites SET status='open', status_reason=NULL, status_at=NULL, probe_misses=0, resumes=?, "
                         "day=NULL, pages_day=0 WHERE site=?", (resumes, site))
-        n = fr.conn.execute("UPDATE explorer_frontier SET status='queued', outcome=NULL WHERE site=? AND status='dropped' AND outcome LIKE ?",
+        n = fr.conn.execute("UPDATE explorer_frontier SET status='queued', outcome=CASE WHEN instr(outcome, ' | busy ') > 0 "  # its busy tries count on
+                            "THEN substr(outcome, instr(outcome, ' | busy ') + 3) END WHERE site=? AND status='dropped' AND outcome LIKE ?",
                             (site, f"site stopped: {code}%")).rowcount
         if fr.conn.execute("SELECT 1 FROM sqlite_master WHERE name='explorer_candidates'").fetchone():
             fr.conn.execute("UPDATE explorer_candidates SET status='candidate', status_reason=?, status_at=? WHERE status='rejected' "

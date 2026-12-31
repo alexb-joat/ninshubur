@@ -24,14 +24,15 @@ import os
 import re
 import sqlite3
 import stat
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from . import lockfile, money
+from . import lockfile, money, orderkeep, orderwords
+from .explorer import yesno
 from .home import data_home
 from .logs import now_iso, read_jsonl
 from .policy import check_url
@@ -46,18 +47,20 @@ LOCK = "orders.lock"
 ID = ORDER_ID
 FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}\Z")
 TYPE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,39}$")
+LABEL_MAX = 40                              # characters of a label an order names for a field (shown.MAX_LABEL; a test keeps the two equal)
 PATH_PART = re.compile(r"^[A-Za-z_@][A-Za-z0-9_@-]{0,59}$")
 SOURCE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$")
 LOOK_AGAIN = re.compile(r"^([1-9][0-9]{0,2})([dh])$")
 STATES = ("draft", "running", "paused", "done", "stopped")
 RESERVED_IDS = frozenset({"hiring", "events"})  # the two bundled orders, made in code (SPEC D4)
 MAX_BYTES = 65_536
+MAX_INT_BITS = 64      # no number of an order comes near; Python refuses to print one of over 4,300 digits, so no refusal could show it
 MAX_FIELDS = 30
 MAX_PATH_PARTS = 6
 PAGES_PER_RUN = 20                          # `explore run --limit`'s default; the timer fires hourly
 MAX_PAGES_PER_DAY = PAGES_PER_RUN * 24      # the most the explorer can read in a day: an order's quota lives under it
-TOP_KEYS = ("id", "title", "question", "state", "fields", "where", "how", "much")
-FIELD_KEYS = ("type", "required", "values", "max", "max_items")
+TOP_KEYS = ("id", "title", "question", "state", "fields", "leave_out", "keep", "where", "how", "much")
+FIELD_KEYS = ("type", "required", "values", "max", "max_items", *yesno.KEYS)
 
 
 class OrderError(ValueError):
@@ -67,7 +70,9 @@ class OrderError(ValueError):
 @dataclass(frozen=True)
 class Order:
     """A checked order. ``fields`` keeps each field as written (a spec with ``type`` and, only when given, ``required``,
-    ``values``, ``max`` or ``max_items``); ``where``, ``how`` and ``much`` have every key spelt out."""
+    ``values``, ``max`` or ``max_items``); ``where``, ``how`` and ``much`` have every key spelt out. ``leave_out`` holds the words that keep
+    a row out of the table, by field (``orderwords``), and only the fields that have some; ``keep`` holds the conditions a row has to pass to
+    stay in it, by field (``orderkeep``)."""
     id: str
     title: str
     question: str
@@ -76,15 +81,28 @@ class Order:
     where: dict[str, list[str]]
     how: dict[str, Any]
     much: dict[str, Any]
+    leave_out: dict[str, list[str]] = field(default_factory=dict)
+    keep: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def required(self) -> list[str]:
         return [n for n, spec in self.fields.items() if spec.get("required")]
 
+    def words_beside(self, name: str) -> str:
+        """The field that keeps the page's words when a ``date`` field finds words such as "Rolling": an optional ``str``
+        field called ``<name>_text`` that the order reads from no path and no label of its own; "" when there is none."""
+        beside = f"{name}_text"
+        spec, block = self.fields.get(beside), self.how.get("structured") or {}
+        if self.fields.get(name, {}).get("type") != "date" or not spec or spec["type"] != "str" or spec.get("required"):
+            return ""
+        return "" if beside in (block.get("map") or {}) or beside in (block.get("labels") or {}) else beside
+
     def to_data(self) -> dict:
         """The order as the plain mapping the file holds (what ``render`` writes and ``parse`` reads back)."""
         return {"id": self.id, "title": self.title, "question": self.question, "state": self.state,
                 "fields": {n: dict(s) for n, s in self.fields.items()},
+                **({"leave_out": {n: list(w) for n, w in self.leave_out.items()}} if self.leave_out else {}),
+                **({"keep": {n: {k: list(v) if isinstance(v, list) else v for k, v in c.items()} for n, c in self.keep.items()}} if self.keep else {}),
                 "where": {k: list(v) for k, v in self.where.items()},
                 "how": {"structured": self.how["structured"], "recipes": self.how["recipes"], "person_fields": "off"}
                 if self.how["structured"] else {"recipes": self.how["recipes"], "person_fields": "off"},
@@ -93,7 +111,31 @@ class Order:
 
 # --- reading ----------------------------------------------------------------------------------------
 class _Loader(yaml.SafeLoader):
-    """SafeLoader that refuses a key written twice in one mapping (YAML would keep the last one without a word)."""
+    """SafeLoader that refuses a key written twice in one mapping (YAML would keep the last one without a word), and turns a value it
+    cannot make (2026-02-30 is written like a date and is none) into a refusal with its line, not into an error of its own kind."""
+
+    def construct_object(self, node: yaml.Node, deep: bool = False) -> Any:
+        try:
+            v = super().construct_object(node, deep)
+        except (yaml.YAMLError, RecursionError):
+            raise
+        except Exception:  # noqa: BLE001 — the constructors raise ValueError, KeyError, IndexError or AttributeError, by the value
+            raise yaml.constructor.ConstructorError(None, None, _unreadable(node), node.start_mark) from None
+        if isinstance(v, str) and any("\ud800" <= c <= "\udfff" for c in v):
+            raise yaml.constructor.ConstructorError(None, None, "a text holds half a character (\\ud800 to \\udfff)", node.start_mark)
+        if type(v) is int and v.bit_length() > MAX_INT_BITS:
+            raise yaml.constructor.ConstructorError(None, None, "a whole number is too large", node.start_mark)
+        return v
+
+
+def _unreadable(node: yaml.Node) -> str:
+    text = node.value if isinstance(node, yaml.ScalarNode) else ""
+    shown = ascii(text if len(text) <= 40 else text[:40] + "...")
+    kind = str(node.tag).rsplit(":", 1)[-1]
+    if kind == "timestamp":
+        return f"{shown} is written like a date or time but is none; put it in quotes if it is text"
+    kind = {"int": "a whole number", "float": "a number", "bool": "true or false"}.get(kind, ascii(kind[:20]))
+    return f"{shown} cannot be read as {kind}; put it in quotes if it is text"
 
 
 def _no_repeats(loader: _Loader, node: yaml.MappingNode, deep: bool = False) -> dict:
@@ -112,18 +154,35 @@ def _no_repeats(loader: _Loader, node: yaml.MappingNode, deep: bool = False) -> 
 _Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_repeats)
 
 
-def _yaml(text: str) -> Any:
+class _TypedLoader(_Loader):
+    """What ``edited`` reads a typed value with: a whole number is the decimal number it looks like. YAML reads 010 as 8 and 1:30 as 90."""
+
+
+def _decimal(loader: _TypedLoader, node: yaml.ScalarNode) -> int:
+    if not re.fullmatch(r"[+-]?[0-9]+(_[0-9]+)*", node.value):
+        raise ValueError(node.value)
+    return int(node.value)
+
+
+_TypedLoader.add_constructor("tag:yaml.org,2002:int", _decimal)
+
+
+def _yaml(text: str, loader: type[_Loader] = _Loader) -> Any:
     try:
         for ev in yaml.parse(text, Loader=yaml.SafeLoader):
             if isinstance(ev, yaml.AliasEvent):
                 raise OrderError("the file uses a YAML alias (&name or *name); write each value out")
-        return yaml.load(text, Loader=_Loader)  # noqa: S506 - a SafeLoader subclass
+        return yaml.load(text, Loader=loader)  # noqa: S506 - a SafeLoader subclass
     except yaml.YAMLError as e:
         line = getattr(getattr(e, "problem_mark", None), "line", None)
         what = str(getattr(e, "problem", None) or "not valid YAML")
         raise OrderError(f"the file is not valid YAML{f' (line {line + 1})' if line is not None else ''}: {what}") from None
     except RecursionError:
         raise OrderError("the file nests too deeply to read") from None
+    except OrderError:
+        raise
+    except (ValueError, OverflowError):   # a value the loader could not make is refused above, with its line
+        raise OrderError("the file is not valid YAML: a \\U code in a text names no character") from None
 
 
 def _only(block: dict, allowed: tuple[str, ...], where: str) -> None:
@@ -173,7 +232,7 @@ def _field(name: Any, spec: Any) -> dict:
     spec = _map(spec, where)
     _only(spec, FIELD_KEYS, where)
     t = spec.get("type")
-    if t not in _TYPES:
+    if not isinstance(t, str) or t not in _TYPES:
         raise OrderError(f"{where}: type {t!r} is not one of {', '.join(sorted(_TYPES))}")
     out: dict = {"type": t}
     if "required" in spec:
@@ -208,6 +267,62 @@ def _field(name: Any, spec: Any) -> dict:
         if not _whole(spec["max_items"]) or not 1 <= spec["max_items"] <= lim["list_max"]:
             raise OrderError(f"{where}: max_items must be a whole number from 1 to {lim['list_max']}, got {spec['max_items']!r}")
         out["max_items"] = spec["max_items"]
+    words, why = yesno.order_words(spec)
+    if why:
+        raise OrderError(f"{where}: {why}")
+    return {**out, **words}
+
+
+def _leave_out(v: Any, declared: dict[str, dict]) -> dict[str, list[str]]:
+    """``leave_out``: for a field of the order, the words that keep a row out of the table (``orderwords``). Only a declared field with
+    words in it: a record keeps nothing else, and the person can see in the table's own column why a row went."""
+    out: dict[str, list[str]] = {}
+    block = _map({} if v is None else v, "leave_out")
+    for name in block:
+        if name not in declared:
+            raise OrderError(f"leave_out: {name!r} is not a field of the order (fields: {', '.join(declared)})")
+        if (t := declared[name]["type"]) not in orderwords.FIELD_TYPES:
+            raise OrderError(f"leave_out: {name} is a {t}, and words are looked for in fields of type {', '.join(orderwords.FIELD_TYPES)} only")
+        seen: set[tuple[str, ...]] = set()
+        words = _list(block, name, "leave_out", orderwords.MAX_WORDS)
+        for word in words:
+            if why := orderwords.refusal(word):
+                raise OrderError(f"leave_out.{name}: {why}")
+            if t == "enum" and not any(orderwords.stands_in(word, v) for v in declared[name]["values"]):
+                raise OrderError(f"leave_out.{name}: no value of {name} has {word.strip()!r}, so it would never leave out a row "
+                                 f"(values: {', '.join(declared[name]['values'])[:200]})")
+            if (said := orderwords.same(word)) in seen:
+                raise OrderError(f"leave_out.{name}: {word.strip()!r} is there twice (capitals, accents and punctuation don't matter)")
+            seen.add(said)
+        if words:
+            out[name] = [w.strip() for w in words]
+    return out
+
+
+def _keep(v: Any, declared: dict[str, dict]) -> dict[str, dict[str, Any]]:
+    """``keep``: for a field of the order, the conditions a row has to pass to stay in the table (``orderkeep``). One that says nothing is
+    refused, not skipped: a person who wrote it believes that it works."""
+    out: dict[str, dict[str, Any]] = {}
+    for name, rules in _map({} if v is None else v, "keep").items():
+        if name not in declared:
+            raise OrderError(f"keep: {name!r} is not a field of the order (fields: {', '.join(declared)})")
+        t, where = declared[name]["type"], f"keep.{name}"
+        if t not in orderkeep.RULES:
+            raise OrderError(f"keep: {name} is a {t}, and a condition looks at fields of type {', '.join(orderkeep.RULES)} only")
+        allowed = orderkeep.RULES[t]
+        if not isinstance(rules, dict):
+            raise OrderError(f"{where} must be a mapping with {' or '.join(allowed)}, got {_kind(rules)}")
+        _only(rules, allowed, where)
+        if not rules:
+            raise OrderError(f"{where} says nothing; give {' or '.join(allowed)}")
+        out[name] = {}
+        for key in allowed:
+            if key in rules:
+                out[name][key], why = orderkeep.read(t, key, rules[key], declared[name])
+                if why:
+                    raise OrderError(f"{where}.{key}: {why}")
+        if why := orderkeep.clash(t, out[name]):
+            raise OrderError(f"{where}: {why}")
     return out
 
 
@@ -226,11 +341,12 @@ def _structured(v: Any, declared: dict[str, dict]) -> dict | None:
     if v is None:
         return None
     s = _map(v, "how.structured")
-    _only(s, ("types", "map"), "how.structured")
+    _only(s, ("types", "map", "labels", "parts"), "how.structured")
     types = _list(s, "types", "how.structured", 10)
     if not types or not all(isinstance(t, str) and TYPE_NAME.match(t) for t in types):
         raise OrderError("how.structured.types must list 1 to 10 type names such as Course (letters and digits)")
     mapping = _map(s.get("map", {}) if s.get("map") is not None else {}, "how.structured.map")
+    from .explorer.shown import of_birth
     out_map: dict[str, str] = {}
     for fname, path in mapping.items():
         if fname not in declared:
@@ -239,8 +355,106 @@ def _structured(v: Any, declared: dict[str, dict]) -> dict | None:
         if not parts or len(parts) > MAX_PATH_PARTS or not all(PATH_PART.match(p) for p in parts):
             raise OrderError(f"how.structured.map.{fname}: {path!r} must be a dotted name of 1 to {MAX_PATH_PARTS} parts "
                              "such as offers.price")
+        if of_birth(fname) or any(map(of_birth, parts)):
+            raise OrderError(f"how.structured.map.{fname}: {fname if of_birth(fname) else path!r} is for a birth, and an order never reads when or where "
+                             "someone was born; leave it out")
         out_map[fname] = path
-    return {"types": list(types), "map": out_map}
+    labels = _labels(s.get("labels"), declared, out_map)
+    parts = _parts(s.get("parts"), declared, labels, out_map)
+    return {"types": list(types), "map": out_map, **({"labels": labels} if labels else {}), **({"parts": parts} if parts else {})}
+
+
+def _parts(v: Any, declared: dict[str, dict], labels: dict[str, list[str]], paths: dict[str, str]) -> dict[str, str]:
+    """``how.structured.parts``: which part of a shared value a field takes (``explorer/parts.py``), and the check of every label named for
+    two fields: only when it is sure who gets what."""
+    from .explorer.extract import _name_fields
+    from .explorer.parts import TEXTS, WORDS, fit, role, shared
+    from .explorer.shown import words
+    where = "how.structured.parts"
+    out: dict[str, str] = {}
+    two = shared({n: dict.fromkeys(words(x) for x in xs) for n, xs in labels.items()})
+    for fname, part in _map({} if v is None else v, where).items():
+        if fname not in declared:
+            raise OrderError(f"{where}: {fname!r} is not a declared field (fields: {', '.join(declared)})")
+        if not isinstance(part, str) or part not in WORDS:
+            raise OrderError(f"{where}.{fname} must be one of {', '.join(WORDS)}, got {part!r}")
+        if declared[fname]["type"] not in TEXTS:
+            raise OrderError(f"{where}: {fname} is a {declared[fname]['type']}, and only a field of type {' or '.join(sorted(TEXTS))} takes a part named here")
+        if not any(fname in names for names in two.values()):
+            raise OrderError(f"{where}: {fname} shares no label with another field; name the same label for both under how.structured.labels")
+        out[fname] = part
+    for said, names in two.items():
+        plain = [{words(x, False) for x in labels[n] if words(x) == said} for n in names]
+        if not set.intersection(*plain):
+            a, b = (next(x for x in labels[n] if words(x) == said) for n in names[:2])
+            raise OrderError(f"how.structured.labels: {a!r} for {names[0]} and {b!r} for {names[1]} mean the same to the page reader, so it can't tell "
+                             "the two apart; name another label for one of them, or the same label for both when the site has the two in one")
+    called = _name_fields({n: tuple(p.split(".")) for n, p in paths.items()})
+    for said, names in two.items():
+        label = next(x for x in labels[names[-1]] if words(x) == said)
+        both = f"how.structured.labels: {label!r} is named for {'both ' if len(names) == 2 else ''}{' and '.join(names)}"
+        if len(names) > 2:
+            raise OrderError(f"{both}; a label can fill two fields at most")
+        if name := next((n for n in names if n in called), None):
+            raise OrderError(f"{both}; {name} holds the thing's name, and a name is never cut")
+        from .explorer.shown import said_of_people
+        if said_of_people(label):
+            raise OrderError(f"{both}; what stands there is mostly a person's name, and none is cut out of a value")
+        if fit(*(role(declared[n]["type"], None) for n in names)) and (told := next((n for n in names if n in out), None)):
+            other = names[1 - names.index(told)]
+            raise OrderError(f"{where}: {told} shares {label!r} with {other}, {'an' if declared[other]['type'] == 'int' else 'a'} {declared[other]['type']}, "
+                             f"and gets the text beside it by itself; take {told} out of parts")
+        if not fit(*(role(declared[n]["type"], out.get(n)) for n in names)):
+            raise OrderError(f"{both}; a label can fill two fields only when one is a text and the other an int, a float or a money, or when "
+                             f"{where} says which text takes the time, or what stands before and after the dash: "
+                             f"{{{names[0]}: time}} or {{{names[0]}: before, {names[1]}: after}}")
+    return out
+
+
+def _labels(v: Any, declared: dict[str, dict], paths: dict[str, str]) -> dict[str, list[str]]:
+    """``how.structured.labels``: for a field, the labels a site itself writes beside its value (``fee: [Money]``). Each is matched whole,
+    small and capital letters alike (``shown.words``); none may be for a person or a way to reach one (``shown.refused``)."""
+    from .explorer.extract import _URL_PROPS
+    from .explorer.shown import MAX_NAMED, about_a_person, of_birth, refused, words
+    where, none_of_these = "how.structured.labels", "an address or a way to reach someone, and an order reads none of these"
+    no_birth = "and an order never reads when or where someone was born"
+    out: dict[str, list[str]] = {}
+    for fname, labels in _map({} if v is None else v, where).items():
+        if fname not in declared:
+            raise OrderError(f"{where}: {fname!r} is not a declared field (fields: {', '.join(declared)})")
+        if of_birth(fname):
+            raise OrderError(f"{where}: the field {fname!r} is for a birth, {no_birth}")
+        if about_a_person(fname.replace("_", " ")):
+            raise OrderError(f"{where}: the field {fname!r} is for a person, {none_of_these}")
+        if declared[fname]["type"] == "url" or paths.get(fname, "").split(".")[-1] in _URL_PROPS:
+            raise OrderError(f"{where}: {fname!r} is a link, and links are not read from a label")
+        if not isinstance(labels, list) or not 1 <= len(labels) <= MAX_NAMED:
+            raise OrderError(f"{where}.{fname} must list 1 to {MAX_NAMED} labels as the page writes them, such as [Money]")
+        out[fname] = []
+        for label in labels:
+            if not isinstance(label, str) or not 1 <= len(label.strip()) <= LABEL_MAX or not label.strip().isprintable():
+                raise OrderError(f"{where}.{fname}: {label!r} must be text of 1 to {LABEL_MAX} characters on one line; put quotes around it")
+            label = label.strip()
+            if of_birth(label):
+                raise OrderError(f"{where}.{fname}: {label!r} tells a birth, {no_birth}; leave it out")
+            if refused(label):
+                raise OrderError(f"{where}.{fname}: {label!r} names a person, {none_of_these}; leave it out")
+            if not words(label):
+                raise OrderError(f"{where}.{fname}: {label!r} has no word that tells it from another label")
+            out[fname].append(label)
+    return out
+
+
+def who_gets_what(order: Order) -> list[str]:
+    """For each label two fields share, a line for ``order preview``: ``Starts: doors takes the time, hall the rest``."""
+    from .explorer.parts import SAID, role, shared
+    from .explorer.shown import words
+    s = order.how.get("structured") or {}
+    labels, told, out = s.get("labels", {}), s.get("parts", {}), []
+    for said, (one, two) in shared({n: dict.fromkeys(words(x) for x in xs) for n, xs in labels.items()}).items():
+        a, b = (SAID[role(order.fields[n]["type"], told.get(n))] for n in (one, two))
+        out.append(f"{next(x for x in labels[one] if words(x) == said)}: {one} takes {a}, {two} {b}")
+    return out
 
 
 def _switch(how: dict, key: str) -> None:
@@ -362,6 +576,30 @@ def request_fit(how: dict) -> str | None:
             f"(with a 2,048-character URL); shrink how: fewer types or mapped fields, or shorter paths")
 
 
+def _never_left_out(leave_out: dict[str, list[str]], structured: dict, fields: dict[str, dict]) -> str | None:
+    """One plain line when ``leave_out`` waits for a word that a field never gets from a label it shares ("Sold" beside a price), so that the
+    order would keep the rows it is meant to leave out; else None."""
+    from .explorer.parts import never_read, role, shared
+    from .explorer.shown import words
+    for names in shared({n: dict.fromkeys(words(x) for x in xs) for n, xs in structured.get("labels", {}).items()}).values():
+        for name in names:
+            part = role(fields[name]["type"], structured.get("parts", {}).get(name))
+            if word := next((w for w in leave_out.get(name, ()) if never_read(name, part, w)), None):
+                return (f"leave_out: {word!r} is never read for {name}, which takes only a part of a label it shares, so no row would be left out; use a "
+                        "field for the state, such as status, or one of type enum with its values")
+    return None
+
+
+def labels_fit(how: dict, fields: dict[str, dict]) -> str | None:
+    """None when an order that names labels is sent to the page reader with them and all its fields' names (``extract.sent_how`` leaves the
+    names out of a larger block, and most labels would then fill nothing), else one plain line."""
+    from .explorer.extract import SHOWN_ROOM, sent_size
+    if "labels" not in how["structured"] or (n := sent_size(how, fields)) <= SHOWN_ROOM:
+        return None
+    return (f"how.structured with its labels takes {n:,} characters, {n - SHOWN_ROOM:,} over the {SHOWN_ROOM:,} the page reader is sent "
+            "(a letter outside ASCII counts as 6); name fewer or shorter labels, or map fewer fields")
+
+
 def parse(text: str, *, file_id: str | None = None) -> Order:
     """The order in ``text``, checked. ``file_id`` is the id the file is named for; the file must say the same. Raises OrderError."""
     if len(text.encode("utf-8", "replace")) > MAX_BYTES:
@@ -387,6 +625,8 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
         raise OrderError(f"fields must list 1 to {MAX_FIELDS} fields, got "
                          f"{len(raw_fields) if isinstance(raw_fields, dict) else _kind(raw_fields)}")
     fields = {n: _field(n, s) for n, s in raw_fields.items()}
+    leave_out = _leave_out(data.get("leave_out"), fields)
+    keep = _keep(data.get("keep"), fields)
 
     where = _map(data.get("where", {}) if data.get("where") is not None else {}, "where")
     _only(where, ("sites", "search", "sources"), "where")
@@ -402,11 +642,15 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
     _only(how, ("structured", "recipes", "person_fields"), "how")
     structured = _structured(how.get("structured"), fields)
     switch = _recipes(how)
+    if structured and "labels" in structured and switch == "on":
+        raise OrderError("how.structured.labels is not read with how.recipes: on; leave one of them out")
     _switch(how, "person_fields")
     # an order that could never be handed off, or never asked of the sandbox, is refused here and not left to run and give nothing;
     # the request line is measured with the whole how block the cycle sends (OrderRead.of(order).how), not its structured part only
     how_block = {"structured": structured, "recipes": switch, "person_fields": "off"}
-    for refusal in (line_fit(fields) if ENFORCE_LINE_FIT else None, request_fit(_sent_how(how_block, fields)) if structured else None):
+    for refusal in (_never_left_out(leave_out, structured, fields) if structured else None,
+                    line_fit(fields) if ENFORCE_LINE_FIT else None, labels_fit(how_block, fields) if structured else None,
+                    request_fit(_sent_how(how_block, fields)) if structured else None):
         if refusal:
             raise OrderError(refusal)
 
@@ -436,14 +680,28 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
     return Order(id=oid, title=title, question=question, state=state, fields=fields,
                  where={"sites": sites, "search": [t.strip() for t in search], "sources": list(sources)},
                  how=how_block,
-                 much={"pages_per_day": ppd, "budget_share": float(share), "stop": out_stop or None, "look_again": look})
+                 much={"pages_per_day": ppd, "budget_share": float(share), "stop": out_stop or None, "look_again": look},
+                 leave_out=leave_out, keep=keep)
 
 
 def path_for(home: Path, order_id: str) -> Path:
-    """Where an order's file lives. Raises OrderError for an id that is not a valid order id (so no path escapes the folder)."""
+    """Where an order's file lives. Raises OrderError for an id that is not a valid order id (so no path escapes the folder), and for
+    an orders folder that is a link or no folder: every read and write goes through here, so all of them say the same."""
     if not isinstance(order_id, str) or not ID.match(order_id):
         raise OrderError(f"id {order_id!r} must be 3 to 40 characters: a lower-case letter, then lower-case letters, digits or hyphens")
+    if why := folder_refused(home):
+        raise OrderError(why)
     return home / ORDERS_DIR / f"{order_id}.yaml"
+
+
+def folder_refused(home: Path) -> str | None:
+    """Why the orders folder cannot be used (one plain line), or None: also when there is none yet."""
+    d = home / ORDERS_DIR
+    if d.is_symlink():
+        return f"the {ORDERS_DIR} folder is a link, and a link is never followed: put a real folder with the order files in its place"
+    if d.exists() and not d.is_dir():
+        return f"{ORDERS_DIR} in the data folder is not a folder: move that file away"
+    return None
 
 
 def read_file(path: Path, cap: int = MAX_BYTES) -> bytes:
@@ -485,9 +743,11 @@ def load_with_sha(home: Path, order_id: str) -> tuple[Order, str]:
 
 def load_all(home: Path) -> tuple[list[Order], dict[str, str]]:
     """Every order in the folder, by id, and the files that are refused (file name -> the refusal). One bad file never
-    hides the others."""
+    hides the others. A folder that is itself refused is listed as ``orders``."""
     d = home / ORDERS_DIR
-    if not d.is_dir() or d.is_symlink():
+    if why := folder_refused(home):
+        return [], {ORDERS_DIR: why}
+    if not d.is_dir():
         return [], {}
     good: list[Order] = []
     bad: dict[str, str] = {}
@@ -496,7 +756,7 @@ def load_all(home: Path) -> tuple[list[Order], dict[str, str]]:
         try:
             good.append(load(home, oid))
         except OrderError as e:
-            bad[p.name] = str(e)
+            bad[p.name.encode("utf-8", "backslashreplace").decode()] = str(e)   # a name that is not UTF-8 is shown with its bytes escaped
     return good, bad
 
 
@@ -516,6 +776,7 @@ SKELETON = {"fields": {"name": {"type": "str", "required": True}, "url": {"type"
             "where": {"sites": [], "search": [], "sources": []},
             "much": {"pages_per_day": 20, "budget_share": 0.1, "look_again": "7d"}}
 LIST_KEYS = frozenset({"where.sites", "where.search", "where.sources"})
+TEXT_KEYS = frozenset({"title", "question"})
 LOCKED_KEYS = frozenset({"id", "state"})   # the id names the file, and the state moves only by apply, pause, resume (never by edit)
 
 
@@ -536,23 +797,38 @@ def copy_of(source: Order, order_id: str) -> Order:
 def with_state(order: Order, state: str) -> Order:
     if state not in STATES:
         raise OrderError(f"state {state!r} must be one of {', '.join(STATES)}")
-    return Order(order.id, order.title, order.question, state, order.fields, order.where, order.how, order.much)
+    return replace(order, state=state)
 
 
-def _value(text: str) -> Any:
+def _value(key: str, text: str) -> Any:
+    """What was typed after ``KEY=``, or None for nothing. ``title`` and ``question`` are the text itself, and so is each item of a
+    ``where`` list written without brackets; the rest is YAML, in which nothing typed may be a comment (it would be dropped unseen)."""
+    if not text.strip():
+        return None
+    if key in TEXT_KEYS:
+        return text.strip()
+    if key in LIST_KEYS and not text.lstrip().startswith("["):
+        items = [x.strip() for x in text.split(",") if x.strip()]
+        if not items:
+            raise OrderError(f"{key}: {text.strip()!r} names nothing; write {key}= to empty the list")
+        return items
     try:
-        return _yaml(text) if text.strip() else None
-    except OrderError:
-        raise
-    except Exception:  # noqa: BLE001 — anything else YAML throws is a value that is not readable
-        raise OrderError(f"{text!r} is not a value that can be read") from None
+        value = _yaml(text, _TypedLoader)
+        spans = [(t.start_mark.index, t.end_mark.index) for t in yaml.scan(text, Loader=yaml.SafeLoader) if isinstance(t, yaml.ScalarToken)]
+    except OrderError as e:
+        raise OrderError(f"{key}: the value {str(e).removeprefix('the file ')}") from None
+    if any(c == "#" and not any(a <= n < b for a, b in spans) for n, c in enumerate(text)):
+        raise OrderError(f"{key}: the text from '#' on would be left out as a comment; put a value that holds a # in quotes")
+    return value
 
 
 def edited(order: Order, assignments: list[str]) -> Order:
     """``order`` with each ``KEY=VALUE`` applied, then checked as a whole (``parse``): KEY is dotted (``much.pages_per_day``,
-    ``fields.price.type``, ``where.sites``), VALUE is read as YAML (``30``, ``0.2``, ``[a.example, b.example]``), and for the
-    three lists in ``where`` a plain ``a.example,b.example`` is split at the commas. An empty VALUE removes the key. The id and the
-    state are not editable. Raises OrderError, and nothing is changed in that case."""
+    ``fields.price.type``, ``where.sites``). ``title`` and ``question`` are kept as typed; for the three lists in ``where``, the words
+    of ``leave_out.FIELD`` and ``keep.FIELD.any_of`` and a field's ``means_yes`` and ``means_no`` a plain ``a,b`` is split at the
+    commas and each item is kept as typed; every other VALUE, and a list in brackets, is read as YAML (``30``, ``0.2``,
+    ``[a.example, b.example]``). An empty VALUE removes the key. The id and the state are not editable. Raises OrderError, and
+    nothing is changed in that case."""
     if not assignments:
         raise OrderError("nothing to change: give KEY=VALUE (for example much.pages_per_day=30)")
     data = {**order.to_data()}
@@ -563,14 +839,15 @@ def edited(order: Order, assignments: list[str]) -> Order:
             raise OrderError(f"{a!r} is not KEY=VALUE")
         if key in LOCKED_KEYS:
             raise OrderError(f"{key} cannot be edited ({'it names the file' if key == 'id' else 'use apply, pause or resume'})")
-        val = _value(raw)
-        if key in LIST_KEYS and isinstance(val, str):
-            val = [x.strip() for x in val.split(",") if x.strip()]
+        val = _value(key, raw)
         parts = key.split(".")
+        condition = parts[0] == "keep"
+        if (key in LIST_KEYS or key.startswith("leave_out.") or parts[-1] in yesno.KEYS or condition and parts[-1] == "any_of") and isinstance(val, str):
+            val = [x.strip() for x in val.split(",") if x.strip()]
         node: Any = data
         for p in parts[:-1]:
             if not isinstance(node, dict) or p not in node:
-                if isinstance(node, dict) and p in ("structured", "stop") and val is not None:
+                if isinstance(node, dict) and (condition or p in ("structured", "labels", "parts", "stop", "leave_out")) and val is not None:
                     node[p] = {}
                 else:
                     raise OrderError(f"{key}: there is no {p!r} in the order to change (see `ninshubur order preview`)")
@@ -579,6 +856,8 @@ def edited(order: Order, assignments: list[str]) -> Order:
             raise OrderError(f"{key}: {parts[-2]!r} is not a mapping")
         if val is None:
             node.pop(parts[-1], None)
+            if condition and len(parts) == 3 and not node:   # its last condition is gone, and an empty one is refused
+                data["keep"].pop(parts[1], None)
         else:
             node[parts[-1]] = val
     return parse(yaml.safe_dump(data, sort_keys=False), file_id=order.id)
@@ -593,16 +872,64 @@ def record_lines(home: Path, order_id: str) -> list[dict]:
     return out
 
 
-def different(lines: list[dict]) -> int:
+def _said(value: Any, kind: str) -> Any:
+    """A value without what one thing is written in two ways by: a text's case, spacing and closing signs (those inside stay, as
+    "C" and "C++" are two things), a link's session id and the like (``traps.canonical``)."""
+    if isinstance(value, list):
+        return [_said(v, kind) for v in value]
+    if not isinstance(value, str):
+        return value
+    if kind == "url":
+        from .explorer.traps import canonical
+        try:
+            return canonical(value)
+        except ValueError:
+            return value
+    return " ".join(value.casefold().split()).strip(" .,;:!") if kind in ("str", "list_str") else value
+
+
+def thing(order: Order, fields: dict) -> str | None:
+    """What a record is about, apart from what may change in it: its name (the first text field), its links and days, and its
+    required texts. A price, a number, a yes or no, a choice and an optional text are not part of it. None for a record with no
+    name and no link, which cannot be told from another."""
+    name = next((n for n, s in order.fields.items() if s["type"] == "str"), None)
+    part = [n for n, s in order.fields.items() if s["type"] in ("url", "host", "date", "datetime")
+            or n == name or s["type"] in ("str", "list_str") and n in order.required]
+    if not any(fields.get(n) for n in part if n == name or order.fields[n]["type"] == "url"):
+        return None
+    return json.dumps([[n, _said(fields.get(n), order.fields[n]["type"])] for n in part], ensure_ascii=False, default=str)
+
+
+def different(lines: list[dict], order: Order | None = None) -> int:
     """How many different records the hand-off lines hold. A line's ``id`` is its record's (``handoff.order_record_id``: the order, the
     site and the values of the required fields), and main keeps one row an id, so a record on two pages of a site, or read again, is one.
-    A line without an id (none is written) counts by itself."""
-    return len({r["id"] if isinstance(r.get("id"), str) else n for n, r in enumerate(lines)})
+    A line without an id (none is written) counts by itself. With the order, a second read's line that replaced an earlier record
+    of its page (``again``, ``thing``) counts with it."""
+    now_is: dict = {}   # a replaced record's id -> the id that took its place
+    last: dict = {}     # (page, thing) -> the id of the latest line
+    ids = []
+    for n, r in enumerate(lines):
+        i = r["id"] if isinstance(r.get("id"), str) else n
+        ids.append(i)
+        if order is not None and isinstance(r.get("fields"), dict) and (what := thing(order, r["fields"])) is not None:
+            key = (str(r.get("page")), what)
+            if r.get("again") and key in last and last[key] != i:
+                now_is[last[key]] = i
+                now_is.pop(i, None)   # a value that went and came back
+            last[key] = i
+    for n, i in enumerate(ids):
+        seen = {i}
+        while i in now_is and now_is[i] not in seen:
+            i = now_is[i]
+            seen.add(i)
+        ids[n] = i
+    return len(set(ids))
 
 
 def records_since(home: Path, order: Order, since: float) -> int:
     """The different records handed off for the order since ``since``: what its stop rule counts and the page shows beside it."""
-    return different([r for r in record_lines(home, order.id) if isinstance(r.get("found_at"), (int, float)) and r["found_at"] >= since])
+    return different([r for r in record_lines(home, order.id) if isinstance(r.get("found_at"), (int, float)) and r["found_at"] >= since],
+                     order)
 
 
 def _ts(text: Any) -> float | None:
@@ -616,13 +943,14 @@ def running_since(home: Path, order: Order) -> float | None:
     """When the order's current stretch of running began: the latest audit line (an apply, or an undo, which logs the state it put
     back) that set it running after a line that did not, so an undo that turns a finished order back to running starts the stretch
     again, as resume does. An undo logged without a state (older logs) starts it again too. The file's own time when the log has
-    no such line (a file written by hand). None when the order is not running."""
+    no such line (a file written by hand). A line a ``failed`` line withdraws changed nothing and is passed over (``history``). None
+    when the order is not running."""
     if order.state != "running":
         return None
     since: float | None = None
     prev = None
-    for r in read_audit(home):
-        if r.get("order") != order.id or r.get("event") not in ("apply", "undo"):
+    for r in history(read_audit(home))[0]:
+        if r.get("order") != order.id:
             continue
         if r["event"] == "undo" and "state" not in r:
             since, prev = _ts(r.get("ts")), None
@@ -659,6 +987,27 @@ def ran_stretches(home: Path) -> dict[str, list[tuple[float, float]]]:
             out.pop(oid, None)
         elif start is not None and at is not None:
             out.setdefault(oid, []).append((start, at))
+    return out
+
+
+def pauses(home: Path) -> dict[str, list[tuple[float, float]]]:
+    """Order id -> the times in which the order did not run between two stretches in which it did, from the change that ended the one to
+    the change that began the next, oldest first (whole seconds, cut, as the log has them). A pause that has not ended is not among them."""
+    out: dict[str, list[tuple[float, float]]] = {}
+    ended: dict[str, float] = {}
+    runs: set[str] = set()
+    for r in history(read_audit(home))[0]:
+        oid, at = r.get("order"), _ts(r.get("ts"))
+        if not isinstance(oid, str) or at is None:
+            continue
+        if r.get("state") != "running":
+            if oid in runs:
+                runs.discard(oid)
+                ended[oid] = at
+        elif oid not in runs:
+            runs.add(oid)
+            if oid in ended:
+                out.setdefault(oid, []).append((ended.pop(oid), at))
     return out
 
 
@@ -857,6 +1206,11 @@ def undo(audit_id: int | None = None, *, home: Path | None = None, write: bool =
                 return out
             out.path, out.before = p, (sha(raw) if raw is not None else "")
             if out.before != (target.get("after") or ""):
+                newer = next((r for r in reversed(pending) if r["id"] > target["id"] and r.get("order") == target.get("order")), None)
+                if newer and out.before == (newer.get("after") or ""):  # not by hand: a later change that can be undone first
+                    out.refusals.append(f"change #{target['id']} is no longer the last one of {p.name} (#{newer['id']} is); nothing was "
+                                        "undone. Look again")
+                    return out
                 out.refusals.append(f"{p.name} changed since change #{target['id']} (by hand or by another tool), so it is not put "
                                     "back; edit it by hand instead")
                 return out
@@ -925,8 +1279,9 @@ def unread_by_main(home: Path, order_id: str) -> bool:
     return False
 
 
-def finish_met(home: Path, now: float) -> list[tuple[Order, str, Outcome]]:
+def finish_met(home: Path, now: float, *, age_now: float | None = None) -> list[tuple[Order, str, Outcome]]:
     """Set ``done`` on every running order whose stop rule is met (``stop_met``), one write and one audit line each (note: the rule).
+    ``age_now``: the time its days are judged by, when that is not ``now`` (``clockwatch``).
     Returns each order, the rule and the write's outcome; an outcome with code 1 means the file could not be written (the explorer's
     service may write only its own folder), and the order stays running in its file: ``cycle`` readers skip it all the same
     (``running_unmet``), and the next command a person runs writes it. An order with a record main has not read yet stays running until
@@ -937,7 +1292,7 @@ def finish_met(home: Path, now: float) -> list[tuple[Order, str, Outcome]]:
             o, seen = load_with_sha(home, listed.id)  # the bytes the rule is judged on are the bytes the write may replace
         except OrderError:
             continue
-        why = stop_met(o, home, now) if o.state == "running" else None
+        why = stop_met(o, home, now if age_now is None else age_now) if o.state == "running" else None
         if why and not unread_by_main(home, o.id):
             try:
                 res = apply(with_state(o, "done"), home=home, expect=seen, now=now, note=f"stop rule met, {why}")
@@ -953,7 +1308,7 @@ def running_unmet(home: Path, now: float) -> list[Order]:
 
 
 __all__ = ["AUDIT", "BACKUPS", "MAX_PAGES_PER_DAY", "ORDERS_DIR", "STATES", "Busy", "Order", "OrderError", "Outcome", "apply",
-           "copy_of", "edited", "exclusive", "finish_met", "load", "load_all", "load_running", "load_with_sha", "parse", "path_for", "preview",
+           "copy_of", "edited", "exclusive", "finish_met", "load", "load_all", "load_running", "load_with_sha", "parse", "path_for", "pauses", "preview",
            "different", "ran_stretches", "read_audit", "read_file", "record_lines", "records_since", "register", "render",
            "running_since", "running_unmet", "skeleton", "stop_met",
            "undo", "unread_by_main", "with_state"]

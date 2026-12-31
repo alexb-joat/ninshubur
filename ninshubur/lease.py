@@ -126,13 +126,13 @@ def machine_excuses(beats: list[dict], start: float, end: float) -> bool:
     * it was suspended, and every awake stretch of ``start`` to ``end`` between the sleeps is at most ``EXCUSE_GRACE_S``
       (one renewal period). The stretch before the first sleep and the one after the last have each their own bound; they
       are not added. A healthy holder renews within one period of waking, so a longer silence is a crash.
-    * it was off: the daemon's boot time changed after ``start``, by ``end``. No bound on the taker's delay: the holder's
+    * it was off: the boot time in the beats changed after ``start``, by ``end``. No bound on the taker's delay: the holder's
       process no longer exists, and crawlers start late after a boot.
 
     Being offline excuses nothing, whatever stream says it: a renewal is a local write. A stretch no beat explains is not
     excused."""
     clean = [{**b, "online": None, "awake": True} for b in beats]
-    off = heartbeat.excused([{**b, "slept_s": 0} for b in clean], end)
+    off = heartbeat.excused([{**b, "slept_s": 0} for b in clean], end, clock=False)
     if any(start < z <= end for _, z in off):
         return True
     sleeps = heartbeat.excused([{**b, "boot": None} for b in clean], end)

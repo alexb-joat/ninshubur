@@ -7,7 +7,11 @@ Two slots, and the difference matters for person data:
 * ``local``: a model on this machine. The only slot that counts as local, so the only one that may see person data.
   On first use the client asks its ``/models`` list and refuses the slot if the answer comes from a router
   (``owned_by: trioditis``): a router on 127.0.0.1 may still forward to a cloud model. While ``/models`` gets no
-  answer, nothing is sent.
+  answer, nothing is sent. Each model name is checked too, because Ollama answers for its cloud models on this machine
+  and sends the text to its own servers: a name it reads as a cloud model (tag ``cloud`` or ending ``-cloud``) is
+  refused, and so is a model whose ``/api/show`` names a ``remote_host`` or ``remote_model`` (a cloud model copied to
+  another name). A server with no ``/api/show`` (404, 405, 501) is taken at its word; any other unclear answer sends
+  nothing. A server that passes text on and says so in neither way can't be recognised.
 * ``router``: an OpenAI-compatible gateway such as Trioditis. Always counts as remote, even on 127.0.0.1.
   (The older ``cloud`` slot is remote too.)
 
@@ -63,13 +67,20 @@ class LLMError(Exception):
 
 
 class Refused(LLMError):
-    def __init__(self, code: str, message: str):
-        super().__init__(code, message, fatal=False)
+    def __init__(self, code: str, message: str, *, fatal: bool = False):
+        super().__init__(code, message, fatal=fatal)
 
 
 class BudgetSpent(LLMError):
     def __init__(self, message: str):
         super().__init__("budget_spent", message, fatal=True)
+
+
+def cloud_name(model: str) -> bool:
+    """Whether Ollama reads this name as one of its cloud models: a tag ``cloud``, or one that ends ``-cloud``."""
+    _, colon, tag = model.strip().rpartition(":")
+    tag = tag.strip().lower()
+    return bool(colon) and "/" not in tag and (tag == "cloud" or tag.endswith("-cloud"))
 
 
 @dataclass
@@ -322,6 +333,7 @@ class LLMClient:
         self._out = 0                     # tries of this client that are out now, with their estimates set aside
         self._freed = asyncio.Event()     # set, and replaced, when one of them ends
         self._local_checked: bool | None = None
+        self._local_models: set[str] = set()
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -377,12 +389,17 @@ class LLMClient:
                     raise
             await self._freed.wait()
 
-    async def verify_local(self) -> None:
-        """Refuse a 'local' endpoint that is really a router. Checked once per client, and only an answer counts: while
+    async def verify_local(self, model: Any) -> None:
+        """Refuse a 'local' endpoint that would send the text on: a router (checked once per client), or a ``model`` that
+        runs on another computer (checked once per name). Only an answer counts: while
         ``/models`` gets none (no connection, a timeout, 429 or a server error) nothing is sent, because a router that is
         still starting can't be told from a local model and would take the texts a moment later. The same holds for one that
         refuses the list (401, 403)."""
-        if self._local_checked:
+        remote = Refused("local_is_remote", f"llm.local's model {model!r} runs on another computer (an Ollama cloud model), "
+                         "so it is not local; nothing was sent", fatal=True)
+        if not isinstance(model, str) or cloud_name(model):
+            raise remote
+        if model in self._local_models:
             return
         slot = slot_from_config(self.cfg, "local")
         router_url = str(self.cfg.get("llm", "router", "base_url", default="") or "").rstrip("/")
@@ -390,21 +407,44 @@ class LLMClient:
             raise Refused("local_is_router", "llm.local.base_url is the router's address")
         key = self._key(slot)
         headers = {"Authorization": f"Bearer {key}"} if key else {}
+        if not self._local_checked:
+            await self._refuse_a_router(slot, headers)
+        resp = await self._ask_local(slot, "POST", f"{slot.base_url.removesuffix('/v1')}/api/show",
+                                     headers, {"model": model}, "/api/show")
+        if resp.status_code not in (404, 405, 501):  # those: no such page, or no such model, which Ollama then won't run
+            try:
+                shown = resp.json() if resp.status_code == 200 else None
+            except ValueError:
+                shown = None
+            if not isinstance(shown, dict):
+                self._log(slot, None, None, status=resp.status_code, error="local_unclear")
+                raise LLMError("local_unclear", f"llm.local's /api/show gave no clear answer (HTTP {resp.status_code}), so "
+                               "the model is not known to run here; nothing was sent", fatal=True)
+            if shown.get("remote_host") or shown.get("remote_model"):
+                raise remote
+        self._local_models.add(model)
+
+    async def _ask_local(self, slot: Slot, method: str, url: str, headers: dict, body: dict | None,
+                         what: str) -> httpx.Response:
+        """One question to the local server about itself, asked again while it gets no answer."""
         for attempt in range(1, MAX_TRIES + 1):
             try:
-                resp = await self._client.get(f"{slot.base_url}/models", headers=headers, timeout=10.0)
+                resp = await self._client.request(method, url, headers=headers, json=body, timeout=10.0)
             except httpx.TransportError as e:
                 code = "timeout" if isinstance(e, httpx.TimeoutException) else "transport"
             except httpx.HTTPError:
                 code = "transport"
             else:
-                if resp.status_code != 429 and (resp.status_code < 500 or resp.status_code == 501):  # 501: it has no list
-                    break
+                if resp.status_code != 429 and (resp.status_code < 500 or resp.status_code == 501):  # 501: it has no such page
+                    return resp
                 code = f"http_{resp.status_code}"
             await self._backoff(attempt)
-        else:
-            self._log(slot, None, None, attempts=MAX_TRIES, error=code)
-            raise LLMError(code, "llm.local's /models got no answer, so it is not known to be no router; nothing was sent")
+        self._log(slot, None, None, attempts=MAX_TRIES, error=code)
+        raise LLMError(code, f"llm.local's {what} got no answer, so it is not known to be "
+                       f"{'no router' if what == '/models' else 'a model on this machine'}; nothing was sent")
+
+    async def _refuse_a_router(self, slot: Slot, headers: dict) -> None:
+        resp = await self._ask_local(slot, "GET", f"{slot.base_url}/models", headers, None, "/models")
         if resp.status_code in (401, 403):
             self._log(slot, None, None, status=resp.status_code, error=f"http_{resp.status_code}")
             raise LLMError(f"http_{resp.status_code}", "llm.local's /models refused the request, so it is not known to be no "
@@ -428,7 +468,7 @@ class LLMClient:
             self._log(slot, ref, session_id, error=f"refused:{refusal.code}")
             raise Refused(refusal.code, refusal.reason)
         if slot.local:
-            await self.verify_local()
+            await self.verify_local(slot.params.get("model", slot.model))
         est = None if slot.local else Estimate(
             estimate_usd(slot, messages, max_tokens),
             text_bytes(messages) // BYTES_PER_TOKEN, reply_limit(slot, max_tokens))
@@ -467,7 +507,7 @@ class LLMClient:
         if refusal:
             self._log(slot, ref, None, error=f"refused:{refusal.code}")
             raise Refused(refusal.code, refusal.reason)
-        await self.verify_local()
+        await self.verify_local(model)
         limit = self._limits.setdefault(slot.name, asyncio.Semaphore(slot.concurrency))
         async with limit:
             return await self._send(slot, {"model": model, "input": list(texts)}, {"Content-Type": "application/json"}, ref,

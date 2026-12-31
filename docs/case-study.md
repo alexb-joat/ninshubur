@@ -197,7 +197,7 @@ The qualifier only ever sees evidence that Ninshubur's crawler collected, so the
 | kill switch | a redirect to another scheme counts only when it names an address | 7 | yes |
 <!-- /gen -->
 
-Still to come, in later sessions, because they need the parser or the web app: hidden Unicode and alt-text injection, hostile HTML in a title, a forged cross-site write, and a wrong Host header.
+Not in this table, because they need the parser or the web app: injection in alt and title text (`tests/test_explorer_sandbox.py`), and markup in text from a crawl, a forged cross-site write and a wrong Host header (`tests/test_web.py`).
 
 ## Limits
 

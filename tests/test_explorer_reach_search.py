@@ -31,6 +31,7 @@ GH_BODY = {"total_count": 6, "items": [
 ]}
 MASTO_BODY = [
     {"id": "11", "created_at": "2026-11-01T00:00:00Z", "card": {"url": "https://blog.example.com/post"},
+     "account": {"discoverable": True},
      "content": "<p>see <a href='https://hidden.example.com/'>this</a></p>"},
     {"id": "12", "created_at": "2026-11-01T00:00:00Z", "card": None},
     {"id": "13", "created_at": "2026-11-01T00:00:00Z", "card": {"url": "https://mastodon.social/@x/1"}},
@@ -113,3 +114,27 @@ def test_refused_or_failed_answer_is_a_note_not_a_crash(home):
 def test_profile_without_terms_says_where_to_add_them(home):
     rep = reach(ctx(home, dry_run=True, profiles={"q": Profile(name="q", topics=["general"])}), only="hn")
     assert rep.planned == [] and "profiles.yaml: topics, keywords" in rep.notes[0]
+
+
+def test_a_term_that_always_fails_takes_its_turn_like_the_others(home):
+    asked: list[str] = []
+
+    def timeline(req):
+        import httpx
+        tag = req.url.path.rsplit("/", 1)[-1]
+        asked.append(tag)
+        return httpx.Response(500, text="no") if tag.startswith("bad") else httpx.Response(200, json=[])
+    profiles = {"p": Profile(name="p", topics=["bada", "badb", "tides", "herons"])}
+    clock = _Clock()
+    c = ctx(home, routes={("mastodon.social", "/robots.txt"): NO_ROBOTS, ("mastodon.social", "*"): timeline},
+            profiles=profiles, clock=clock, max_queries=2)
+    for _ in range(3):
+        reach(c, only="mastodon")
+        clock.t += 86400
+    assert asked == ["bada", "badb", "tides", "herons", "bada", "badb"]
+
+
+def test_an_accented_term_is_asked_as_its_plain_letters():
+    assert "topic:zurich-grants&" in search.plan_for("github", "Zürich grants").url
+    assert search.plan_for("mastodon", "Požarevac").url.split("?")[0].endswith("/tag/pozarevac")
+    assert search.plan_for("mastodon", "médiation").key == "explorer:mastodon:mediation"

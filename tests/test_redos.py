@@ -27,8 +27,11 @@ def _timed(fn, arg):
     ("email run", lambda s: redact.redact(s), "a" * (N // 2) + "@" + "b" * (N // 2)),
     ("spelt dotted run", lambda s: redact.redact(s), "a." * (N // 2) + "@"),
     ("spelt hyphen run", lambda s: redact.redact(s), "x at " + "b-" * (N // 2)),
+    ("profile address run", lambda s: redact.redact(s), "linkedin.com/in/" * (N // 16)),
+    ("profile label run", lambda s: redact.redact(s), "uk.linkedin.com/" * (N // 16)),
     ("people email count", people._EMAIL.findall, "a" * (N // 2) + "@" + "b" * (N // 2)),
     ("blank lines", detectors.scan_text, " \n" * (N // 2)),
+    ("blank run after a shell", detectors.scan_text, "powershell" + " " * N),
     ("blank run in reply", qualify.parse_reply, "{" + " " * (3 * N) + "x}"),
     ("explorer date tokens", lambda s: traps._DATE_TOKEN.findall(s), "2026-" * N),
     ("explorer path session", lambda s: traps._PATH_SESSION.sub("", s), ";jsessionid=" * (N // 4)),
@@ -38,6 +41,12 @@ def _timed(fn, arg):
 ], ids=lambda v: v if isinstance(v, str) and len(v) < 30 else "")
 def test_linear_on_hostile_input(name, fn, text):
     assert _timed(fn, text) < BOUND_S, name
+
+
+def test_shell_words_after_blanks_and_quotes_are_still_found():
+    for before in (" ", "   ", " \"", " (; ", " ;  ", " ((  "):
+        assert "shell_fragment" in {f.code for f in detectors.scan_text(f"powershell{before}iwr x")}, repr(before)
+    assert not detectors.scan_text("powershell and iwr")
 
 
 def test_rewrites_keep_what_they_match():

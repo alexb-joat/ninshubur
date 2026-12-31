@@ -11,6 +11,7 @@ import shutil
 import socket
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -672,7 +673,8 @@ def test_s5_draws_each_proposal_as_text_with_a_preview_button_that_feeds_the_exi
     # the button is a real <button> (keyboard reachable), it puts the value in the same edits the typed boxes use and asks the
     # same preview; a second press takes it back out and the button says which state it is in
     fn = writes[writes.index("function proposeButton(x)"):writes.index("function syncOne(b)")]
-    assert "h('button', { class: 'btn sm', type: 'button'" in fn and "edits[x.key] = value" in fn and "delete edits[x.key]" in fn
+    assert "h('button', { class: 'btn sm', type: 'button'" in fn and "edit(x.key, on ? fmt(x.value) : value, fmt(x.value))" in fn
+    assert "function edit(key, v, cur)" in writes and "edit(x.key, v, cur);" in writes
     assert "schedule();" in fn and "'aria-pressed'" in fn
     assert "/api/settings" not in fn                               # it never writes by itself: only the bar's Apply does
     assert "'aria-live': 'polite'" in writes
@@ -695,3 +697,43 @@ def test_a_long_line_under_an_end_stop_is_moved_back_inside_the_map():
     app = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "svg.querySelectorAll('text.s').forEach(keepInside)" in app
     assert "if (!b.width) return;" in app  # a map drawn while hidden measures 0 wide: leave it where it is
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+def test_a_refused_write_still_takes_the_body_so_that_the_answer_arrives(page, method):
+    """A connection closed on an unread body is reset, and Windows then drops the answer: the reader saw a network error."""
+    with socket.create_connection(("127.0.0.1", page.port), timeout=10) as s:
+        s.sendall(f"{method} /api/stop HTTP/1.1\r\nHost: 127.0.0.1:{page.port}\r\nContent-Length: 4\r\n\r\n".encode())
+        got = b""
+        while b"\r\n\r\n" not in got:
+            got += s.recv(65536)
+        time.sleep(0.2)
+        s.sendall(b"{}")
+        time.sleep(0.1)
+        s.sendall(b"  ")  # a reset connection refuses this one
+        while more := s.recv(65536):
+            got += more
+    assert b" 403 " in got.splitlines()[0] or b" 405 " in got.splitlines()[0]
+
+
+# --- a file the page cannot read is never written over -------------------------------------------------------------------
+@pytest.mark.parametrize("damage", [b"# Andr\xe9\n", b"a: [1, 2\n", b"- a\n"], ids=["cp1252", "broken YAML", "a list"])
+@pytest.mark.parametrize("name", ["config.yaml", "settings.yaml", "profiles.yaml", "boards.yaml"])
+def test_no_write_of_the_page_replaces_a_file_it_cannot_read(page, data, name, damage):
+    (data / name).write_bytes(damage)
+    for path, body in (("/api/source", {"name": "hn", "action": "pause"}),
+                       ("/api/settings", {"changes": {"base_value_usd.cfp_submit": 900}}), ("/api/settings/undo", {})):
+        status, _, raw = page.post(path, {**body, "confirm": True})
+        assert status < 600 and b"Traceback" not in raw
+        assert (data / name).read_bytes() == damage, (path, raw[:300])
+        assert status != 200 or (path, name) not in {("/api/source", "config.yaml"), ("/api/settings", "settings.yaml")}
+
+
+def test_the_page_starts_without_asking_for_this_computers_name(tmp_path, monkeypatch):
+    """Python's web server looks the name up before it listens, which can take half a minute on macOS."""
+    def getfqdn(*_):
+        raise AssertionError("asked for the name")
+    monkeypatch.setattr(socket, "getfqdn", getfqdn)
+    site = web.Site(tmp_path, 0)
+    assert site.port and site.server_name == "127.0.0.1"
+    site.server_close()

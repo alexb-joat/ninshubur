@@ -9,6 +9,7 @@ only ``ninshubur sources review NAME --clear`` ends one.
 from __future__ import annotations
 
 import copy
+import os
 from pathlib import Path
 
 import yaml
@@ -25,7 +26,8 @@ def held_note(name: str, verb: str, row: dict | None) -> str:
     held = bool(row) and row["health"] not in ("ok", "suspect", "disabled")
     if not held:
         return ""
-    until = "its trust block's reviewed_at is renewed" if row["health"] == "review_overdue" else f"`ninshubur sources review {name} --clear`"
+    until = (f"its trust block's reviewed_at is renewed and `ninshubur sources test {name}` has passed"
+             if row["health"] == "review_overdue" else f"`ninshubur sources review {name} --clear`")
     return f"; still {row['health']} ({row['health_reason'] or '-'})" + (f": it fetches nothing until {until}" if verb == "enable" else "")
 
 
@@ -109,6 +111,6 @@ def toggle(cfg_path: Path | None, ingestor, name: str, enable: bool) -> str:
     if not same:
         raise SourceError(f"cannot change {name!r} without altering something else in config.yaml; nothing was written")
     if new != text:
-        write_private(Path(cfg_path), new, newline="")  # the file's own line endings, on Windows too
+        write_private(Path(os.path.realpath(cfg_path)), new, newline="")  # the file's own line endings, on Windows too
     ingestor.set_enabled(name, enable, f"{verb}d by operator")
     return f"{name} {verb}d" + held_note(name, verb, ingestor.source(name))

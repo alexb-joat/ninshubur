@@ -180,7 +180,8 @@ def look_route(site: Site, body: dict) -> tuple[int, dict]:
     lines = [f"fetch {pf.url} once, now, through every policy gate, robots.txt and every detector",
              f"host: {pf.host}",
              f"rate limit: one look per source per {LOOK_EVERY_S // 60} min ({last})",
-             "nothing is stored: no items, no suggestions, no page text; one line in logs/fetch.jsonl, "
+             "nothing is stored: no items, no suggestions, no page text; one line in logs/fetch.jsonl (robots.txt "
+             "and redirect requests in logs/requests.jsonl), "
              "counted in today's byte budget"]
     if not _confirmed(body):
         return _ok(f"Look at {name} now?", lines, written=False, **facts)

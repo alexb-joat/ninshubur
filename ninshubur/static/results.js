@@ -15,11 +15,14 @@
   const S = { loaded: false, loading: false, error: '', data: null, profile: '', window: '30', show: 'suggested', open: new Set(), sort: null, method: null, readAt: 0,
     orders: [], order: '', otable: null, oError: '' };
 
+  let loadSeq = 0;
   async function load() {
+    const mine = ++loadSeq;
     S.loading = true;
     loadOrders();
     const q = '?window=' + encodeURIComponent(S.window) + (S.profile ? '&profile=' + encodeURIComponent(S.profile) : '');
     const res = await X.get('/api/results' + q);
+    if (mine !== loadSeq) return; // another window or profile was picked since
     S.loading = false;
     S.loaded = true;
     if (!res.ok) { S.error = res.body.error || 'The results could not be read.'; S.data = res.body.profiles ? { profiles: res.body.profiles, rows: [] } : null; }
@@ -53,9 +56,10 @@
       S.oError ? h('div', { class: 'notice warn' }, h('p', null, st('warn', 'Not read'), ' ', S.oError)) : null,
       h('section', { class: 'panel full', 'aria-labelledby': 'ro-h' },
         h('h2', { id: 'ro-h' }, h('span', { class: 'code' }, 'R3'), t ? (t.order.title + ' · ' + n0(t.table.total) + ' records · held, Tier 3') : 'Reading the records…', h('span', { class: 'sp' }), csv, json),
-        t ? (t.table.rows.length ? X.orderTable(t.table, t.types) : h('p', { class: 'empty' }, 'No record yet for this order.')) : null,
+        t ? (t.table.rows.length ? X.orderTable(t.table, t.types) : h('p', { class: 'empty' }, X.allLeftOut(t.table) ? X.allLeftOut(t.table) : 'No record yet for this order.')) : null,
         t && t.table.total > t.table.rows.length ? h('p', { class: 'dim small' }, 'The first ' + n0(t.table.rows.length) + ' of ' + n0(t.table.total) + ' are shown; CSV and JSON hold them all.') : null,
-        t && t.table.left_out ? h('p', { class: 'dim small' }, n0(t.table.left_out) + ' records are left out because a detector flagged them.') : null));
+        t ? X.detectorNotes(t.table) : null,
+        t ? X.leftOutRows(t.table, t.types) : null));
   }
 
   /* ---- which rows show ---- */
@@ -213,6 +217,7 @@
     X.ask({
       title: word + ' ' + r.name + '?', path: '/api/decide', payload: { suggestion: r.suggestion_id, decision },
       confirm: (b) => ({ expect: b.status }), confirmText: word + ' #' + r.suggestion_id,
+      reread: load,
       done: (res) => { if (res.ok && res.body.written) load(); },
     });
   }

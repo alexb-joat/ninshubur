@@ -11,7 +11,8 @@ The contract with anyone who frames the page (Lunete shows it inside its own fra
 * it binds 127.0.0.1 only; the default port is 8790 (``--port`` or the config key ``serve.port``);
 * ``GET /`` is the page, ``GET /api/state`` its JSON, ``GET /healthz`` is ``{"ok": true, "name": "ninshubur", "version": ...,
   "state": "ok"|"degraded"|"stopped", "since": <epoch s or null>, "why": [{"code", "text", "since"}, ...]}`` (``ok`` stays true
-  while this page answers; ``why`` is empty when ``state`` is ``ok``, holds at most 5 rows and carries no page text and no URL;
+  while this page answers; ``why`` is empty when ``state`` is ``ok``, holds at most 5 rows and carries no page text and no URL (but ``address_gone`` names
+  one address as host and path, and ``feed_unread`` a feed's host and a short mark;
   see ``health.py``); other GET paths come from ``GET_ROUTES``, which other modules fill (they can add a path, never replace one of these);
 * the ``Content-Security-Policy`` header is ``default-src 'self'`` with no inline script, and ``frame-ancestors 'self'`` plus the
   origins in the config key ``serve.frame_ancestors`` (default ``http://127.0.0.1:8788 http://localhost:8788``);
@@ -31,6 +32,7 @@ import html
 import json
 import re
 import secrets
+import socketserver
 import sqlite3
 import sys
 import time
@@ -210,6 +212,11 @@ class Site(ThreadingHTTPServer):
         self.index = pkg.joinpath("index.html").read_text(encoding="utf-8")
         self.files = {path: (pkg.joinpath(name).read_bytes(), ctype) for path, (name, ctype) in STATIC.items()}
 
+    def server_bind(self) -> None:
+        """Without the lookup of this computer's name that HTTPServer does here: it can take half a minute on macOS."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
     def handle_error(self, request, client_address) -> None:
         """A client that left (reset, broken pipe, a stalled read that timed out) is not an error of this page: the standard
         server prints a traceback for it, and a page left open in a browser tab produces thousands. Anything else still prints."""
@@ -327,7 +334,28 @@ class _Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     # -- POST: Host, Origin, token, JSON, size; only then the route ---------------------------
+    def _drop_body(self) -> None:
+        """Take the body of a request that was refused before it was read, for at most a second. A connection closed on an
+        unread body is reset, and Windows then drops the answer that was already sent."""
+        length = self.headers.get("Content-Length", "")
+        left = min(int(length), MAX_POST) if length.isascii() and length.isdigit() else 0
+        until = time.monotonic() + 1
+        try:
+            while left > 0 and (wait := until - time.monotonic()) > 0:
+                self.connection.settimeout(wait)
+                got = len(self.rfile.read1(left))
+                left = left - got if got else 0
+        except OSError:  # it sent less than it said, or it is gone
+            pass
+        self.close_connection = True
+
     def do_POST(self) -> None:
+        self._body_read = False
+        self._post()
+        if not self._body_read:
+            self._drop_body()
+
+    def _post(self) -> None:
         site = self.server
         if self._foreign_host():
             return
@@ -340,6 +368,7 @@ class _Handler(BaseHTTPRequestHandler):
         length = self.headers.get("Content-Length", "")
         if not (length.isascii() and length.isdigit()) or int(length) > MAX_POST:  # "²".isdigit() is True and int("²") raises
             return self._json({"error": "body missing or too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        self._body_read = True
         try:
             body = _whole_text(json.loads(self.rfile.read(int(length)) or b"{}"))
         except (ValueError, RecursionError):  # a deeply nested body is not JSON this page will read
@@ -354,9 +383,9 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(out, status)
 
     def _not_allowed(self) -> None:
-        if self._foreign_host():
-            return
-        self._json({"error": "method not allowed"}, HTTPStatus.METHOD_NOT_ALLOWED)
+        if not self._foreign_host():
+            self._json({"error": "method not allowed"}, HTTPStatus.METHOD_NOT_ALLOWED)
+        self._drop_body()
 
     do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _not_allowed
 
@@ -389,7 +418,7 @@ def run(port: int | None = None) -> int:
         print(f"cannot listen on 127.0.0.1:{want}: {e.strerror or e}. Pick another with `ninshubur serve --port N` or the config key serve.port "
               "(8787 to 8789 belong to Trioditis and Lunete).", file=sys.stderr)
         return 2
-    print(f"Ninshubur page: http://127.0.0.1:{site.port}/   (this machine only; data folder {home}; Ctrl+C stops it)")
+    print(f"Ninshubur page: http://127.0.0.1:{site.port}/   (this machine only; data folder {home}; Ctrl+C stops it)", flush=True)
     try:
         site.serve_forever()
     except KeyboardInterrupt:

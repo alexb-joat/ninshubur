@@ -25,7 +25,7 @@ from .detectors import SEVERITIES
 from .explorer.store import DB_NAME as EXPLORER_DB
 from .explorer.store import STATUSES as LADDER_STATES
 from .items import ITEM_KINDS
-from .logs import write_private
+from .logs import write_keeping_notes, write_private
 
 # Detector codes, with the severity ``detectors.py`` gives each (and ``ingest.py``'s schema_drift). tests/test_run_report.py
 # fails when a Finding(...) in detectors.py is missing here.
@@ -44,10 +44,10 @@ REFUSAL_CODES = frozenset({
     "url_bad_host", "url_bad_port", "url_control_chars", "url_empty", "url_ip_literal", "url_no_host", "url_not_https",
     "url_numeric_host", "url_port", "url_punycode", "url_scheme", "url_single_label", "url_too_long", "url_unparseable",
     "url_userinfo", "url_wildcard",
-    "body_on_get", "byte_budget", "circuit_open", "credential_header", "derived_fragment", "derived_links_not_allowed",
+    "body_on_get", "byte_budget", "circuit_open", "credential_header", "derived_fragment", "derived_links_not_allowed", "retry_after",
     "derived_off_host", "derived_path_term", "derived_query_too_long", "derived_too_many", "host_denied", "host_not_in_spec",
-    "method_not_allowed", "person_data_remote_llm", "private_address", "review_overdue", "robots_crawl_delay",
-    "robots_disallow", "robots_unreachable", "source_health",
+    "method_not_allowed", "needs_cookie", "no_turn", "person_data_remote_llm", "private_address", "review_overdue", "robots_crawl_delay",
+    "robots_disallow", "robots_unreachable", "source_health", "waits_unreadable",
 })
 SOURCE_HEALTH = ("ok", "suspect", "broken", "quarantined", "disabled")
 # The kinds suggest.py writes now, then conference_trip, which builds before the event-pages work wrote and databases still hold.
@@ -86,8 +86,9 @@ def _closed(value, allowed) -> str:
 class _Reader:
     """Runs the report's queries and records which tables answered, so the footer says what was read."""
 
-    def __init__(self, conn: sqlite3.Connection) -> None:
+    def __init__(self, conn: sqlite3.Connection, until: float | None = None) -> None:
         self.conn = conn
+        self.until = until
         self.have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.read: list[str] = []
 
@@ -98,12 +99,13 @@ class _Reader:
             self.read.append(name)
         return True
 
+    def where(self, col: str, since: float | None) -> tuple[str, tuple]:
+        """The window of ``--days``: from ``since`` to now, so a row written while the clock was ahead is not in "the last
+        7 days". Without ``--days`` everything stored counts."""
+        return (f" WHERE {col}>=? AND {col}<=?", (since, self.until)) if since is not None else ("", ())
+
     def all(self, sql: str, params: tuple = ()) -> list[tuple]:
         return [tuple(r) for r in self.conn.execute(sql, params)]
-
-
-def _where(col: str, since: float | None) -> tuple[str, tuple]:
-    return (f" WHERE {col}>=?", (since,)) if since is not None else ("", ())
 
 
 def _safe(fn, *args) -> dict:
@@ -121,7 +123,7 @@ def _missing(table: str, why: str = "this database has no such table (an older s
 def _window(r: _Reader, since: float | None) -> dict:
     if not r.table("fetches"):
         return _missing("fetches")
-    w, p = _where("ts", since)
+    w, p = r.where("ts", since)
     first, last, n = r.all(f"SELECT MIN(ts), MAX(ts), COUNT(*) FROM fetches{w}", p)[0]  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
     days = {x[0] for x in r.all(f"SELECT DISTINCT date(ts, 'unixepoch') FROM fetches{w}", p)}  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
     out = {"first_fetch": _utc(first), "last_fetch": _utc(last), "fetches": n, "days_with_a_fetch": len(days)}
@@ -137,7 +139,7 @@ def _window(r: _Reader, since: float | None) -> dict:
 def _fetches(r: _Reader, since: float | None) -> dict:
     if not r.table("fetches"):
         return _missing("fetches")
-    w, p = _where("f.ts", since)
+    w, p = r.where("f.ts", since)
     join = "LEFT JOIN sources s ON s.name = f.source" if r.table("sources") else ""
     adapter_col = "s.adapter" if join else "NULL"
     registered = adapter_names()
@@ -180,7 +182,7 @@ def _timing(r: _Reader, since: float | None, join: str, adapter_col: str, regist
     A run is a cluster of fetches with no gap over ``RUN_GAP_S`` between them, and its wall clock is the time from its first
     fetch to its last (a run of one fetch is 0 s). Left out entirely (an empty dict) when no fetch has a duration, so a report of
     a database without timing reads as it always did."""
-    w, p = _where("f.ts", since)
+    w, p = r.where("f.ts", since)
     try:
         timed = r.all(f"SELECT {adapter_col}, f.duration_ms FROM fetches f {join}{w}{' AND' if w else ' WHERE'} f.duration_ms IS NOT NULL", p)  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
         stamps = [x[0] for x in r.all(f"SELECT f.ts FROM fetches f{w} ORDER BY f.ts", p)]  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
@@ -217,7 +219,7 @@ def _split_codes(text: str | None) -> list[str]:
 def _refusals(r: _Reader, since: float | None) -> dict:
     out: dict = {}
     if r.table("fetches"):
-        w, p = _where("ts", since)
+        w, p = r.where("ts", since)
         gate: dict[str, int] = {}
         findings: dict[str, int] = {}
         for err, n in r.all(f"SELECT error, COUNT(*) FROM fetches{w} GROUP BY error", p):  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
@@ -235,7 +237,7 @@ def _refusals(r: _Reader, since: float | None) -> dict:
     else:
         out["gate_refusals"] = out["fetch_findings"] = _missing("fetches")
     if r.table("quarantine"):
-        w, p = _where("ts", since)
+        w, p = r.where("ts", since)
         by_sev: dict[str, int] = {}
         by_code: dict[str, int] = {}
         total = 0
@@ -254,7 +256,7 @@ def _refusals(r: _Reader, since: float | None) -> dict:
 def _items(r: _Reader, since: float | None) -> dict:
     if not r.table("items"):
         return _missing("items")
-    w, p = _where("first_seen_at", since)
+    w, p = r.where("first_seen_at", since)
     by_kind: dict[str, dict[str, int]] = {}
     for kind, n, held, tainted in r.all(f"SELECT kind, COUNT(*), COALESCE(SUM(held), 0), COALESCE(SUM(tainted), 0) FROM items{w} GROUP BY kind", p):  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
         row = by_kind.setdefault(_closed(kind, ITEM_KINDS), {"items": 0, "held": 0, "tainted": 0})
@@ -274,7 +276,7 @@ def _companies(r: _Reader) -> dict:
 def _suggestions(r: _Reader, since: float | None) -> dict:
     if not r.table("suggestions"):
         return _missing("suggestions")
-    w, p = _where("created_at", since)
+    w, p = r.where("created_at", since)
     grid: dict[str, dict[str, int]] = {}
     for kind, status, n in r.all(f"SELECT kind, status, COUNT(*) FROM suggestions{w} GROUP BY 1, 2", p):  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
         _bump(grid.setdefault(_closed(kind, SUGGESTION_KINDS), {}), _closed(status, SUGGESTION_STATUSES), n)
@@ -299,7 +301,7 @@ def _sources(r: _Reader) -> dict:
 def _llm(r: _Reader, since: float | None) -> dict:
     if not r.table("llm_runs"):
         return _missing("llm_runs")
-    w, p = _where("started_at", since)
+    w, p = r.where("started_at", since)
     by_model: dict[str, dict] = {}
     guess = "usd_estimated" if any(c[1] == "usd_estimated" for c in r.all("PRAGMA table_info(llm_runs)")) else "0"  # older schema
     sql = ("SELECT model, COUNT(*), COALESCE(SUM(answered), 0), COALESCE(SUM(failed), 0), COALESCE(SUM(input_tokens), 0), "  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
@@ -353,7 +355,7 @@ def build(conn: sqlite3.Connection, *, now: float, days: int | None = None, expl
     """The report as plain data. ``conn`` should come from ``connect_readonly``; ``days`` limits the time-stamped
     sections to the last N days (sources, companies and the explorer's ladder are counts as of now)."""
     since = now - days * DAY if days else None
-    r = _Reader(conn)
+    r = _Reader(conn, now)
     sections = {
         "window": _safe(_window, r, since), "fetches": _safe(_fetches, r, since), "refusals": _safe(_refusals, r, since),
         "items": _safe(_items, r, since), "companies": _safe(_companies, r), "suggestions": _safe(_suggestions, r, since),
@@ -444,7 +446,7 @@ def render_markdown(rep: dict) -> str:
 
     ref = s["refusals"]
     out.append("## Refusals and quarantines\n")
-    out.append("Fetches the gate refused before any request, by code:\n")
+    out.append("Redirects the gate would not follow, by code:\n")
     out.append(_skip(ref["gate_refusals"]) or _counts(ref["gate_refusals"], "refusal code"))
     out.append("Findings recorded on fetched documents, by detector code:\n")
     out.append(_skip(ref["fetch_findings"])
@@ -561,7 +563,13 @@ def run(args, home: Path, now: float) -> int:
     finally:
         conn.close()
     text = to_json(rep) if args.format == "json" else render_markdown(rep)
-    path = Path(args.output) if args.output else default_path(home, now, args.format)
-    write_private(path, text)
+    kept: list[Path] = []
+    if args.output:
+        path = Path(args.output)
+        write_private(path, text)
+    else:
+        path = write_keeping_notes(home, default_path(home, now, args.format).name, text, kept)
     print(f"written {path}")
+    for old in kept:
+        print(f"  the changed file that was there is kept as {old}")
     return 0

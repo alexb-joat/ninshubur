@@ -43,6 +43,14 @@ def test_a_user_policy_cannot_drop_a_required_trust_field(home: Path):
         load_config(home, policy=policy)
 
 
+def test_a_config_that_is_not_utf8_is_refused_with_the_fix(home: Path):
+    (home / "config.yaml").write_bytes("timezone: UTC\n# perch\u00e8\n".encode("latin-1"))
+    with pytest.raises(ConfigError) as e:
+        load_config(home)
+    assert str(e.value) == (f"cannot load {home / 'config.yaml'}: it is not saved as UTF-8 (line 2 holds a character in "
+                            "another encoding). Save the file again as UTF-8")
+
+
 def test_with_no_policy_the_trust_fields_in_code_are_still_checked(home: Path):
     write_config(home, {"confs": {**CONFS, "trust": trust(1, "confs_tech.v1", rate_limit=None)}})
     with pytest.raises(ConfigError, match=r"^source 'confs': trust block missing \['rate_limit'\]$"):

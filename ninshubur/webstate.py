@@ -17,6 +17,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import sqlite3
+import time
 import unicodedata
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ from .settings import LEARNABLE, REGISTRY, history, read_audit, read_layers
 REASON_LIMIT = 300
 #: How long after its last tick the daemon still counts as running: two ticks, and never less than 90 s.
 ALIVE_TICKS = 2
+TIMER_WAIT_S = 600.0  # RandomizedDelaySec= of the explorer's timer (deploy/linux/install-explorer.sh), which fires OnCalendar=hourly
 ALIVE_MIN_S = 90.0
 LOCK_REASON = "changes what is fetched, stored, sent or admitted: edit config.yaml by hand (docs/settings.md)"
 
@@ -282,8 +284,10 @@ def _stops(sources: list[dict] | None, totals: dict | None, budget: dict | None,
         return "—" if x is None else f"{x:,}"
 
     rows_ = sources or []
-    unadmitted = sum(1 for s in rows_ if s["label"] == "not admitted")  # switched on but refused by the crawler
-    paused = sum(1 for s in rows_ if not s["fetchable"] and not s["hand_off_only"]) - unadmitted
+    unfetched = [s for s in rows_ if not s["fetchable"] and not s["hand_off_only"]]
+    paused = sum(1 for s in unfetched if not s["enabled"])
+    held = [s["label"] for s in unfetched if s["enabled"]]  # switched on, and not fetched for the reason in the list
+    held_text = f" · {len(held)} {held[0] if len(set(held)) == 1 else 'not fetched'}" if held else ""
     ok = sum(1 for s in rows_ if s["fetchable"])
     parsed = sum(s["parse_ok"] for s in rows_)
     failed = sum(s["parse_fail"] for s in rows_)
@@ -301,7 +305,7 @@ def _stops(sources: list[dict] | None, totals: dict | None, budget: dict | None,
     ex_cap = (explorer or {}).get("bytes_cap")
     dash = "—"
     s_line = [
-        ("S1", "Admitted sources", {"state": f"{ok} ok · {paused} paused" + (f" · {unadmitted} not admitted" if unadmitted else "")
+        ("S1", "Admitted sources", {"state": f"{ok} ok · {paused} paused" + held_text
                                                if have_db else "cannot be read",
                                       "bytes": f"{fetching} fetched today" if have_db else dash,
                                       "taint": f"{tainted_src} with taint events" if have_db else dash,
@@ -407,9 +411,13 @@ def _rows_of(conn, sql: str, params: tuple = ()) -> list[tuple]:
 
 
 def next_run(home: Path, now: float) -> dict | None:
-    """When the explorer's timer is due next: its last beat plus its hourly period (an estimate: it does not run while the machine
-    sleeps or fetching is stopped). None when no explorer beat is kept."""
+    """When the explorer's timer is due next: the full hour after its last run began, and once that is more than the timer's
+    random wait ago, the next full hour (an estimate: it does not run while the machine sleeps, and may start up to
+    ``TIMER_WAIT_S`` late). None when no explorer beat is kept, and while a STOP file stops the explorer or all fetching."""
     from . import heartbeat
+    from .explorer import killswitch
+    if control.read_stop(home) is not None or killswitch.read_stop(home) is not None:
+        return None
     try:
         beats = [b for b in heartbeat.read(home, now - 2 * 86400, now) if b["who"] == "explorer"]
     except OSError:
@@ -417,7 +425,26 @@ def next_run(home: Path, now: float) -> dict | None:
     if not beats:
         return None
     last = float(beats[-1]["at"])
-    return {"at": max(last + heartbeat.EXPLORER_PERIOD_S, now), "last": last, "period_s": heartbeat.EXPLORER_PERIOD_S}
+    began = beats[-1].get("began")
+    hour, zone = heartbeat.EXPLORER_PERIOD_S, time.localtime(now).tm_gmtoff  # the timer's hours are the machine's own
+
+    def after(t: float) -> float:
+        return ((t + zone) // hour + 1) * hour - zone
+    at = after(float(began) if type(began) in (int, float) else last)
+    return {"at": max(at, now) if now <= at + TIMER_WAIT_S else after(now), "last": last, "period_s": heartbeat.EXPLORER_PERIOD_S}
+
+
+_BUSY = re.compile(r"busy (http_\d+) try \d+ after \d+")
+
+
+def _said(outcome: str | None) -> tuple[str, bool]:
+    """A frontier row's outcome as the page names it, and whether the page waits to be asked again: the note a busy answer leaves
+    (``explorer/frontier.py``) holds the try and the second, which would make every busy page a cause of its own."""
+    said = str(outcome or "unknown").partition(" | taint_high ")[0].partition(" | busy ")[0]  # a loss carried past a failed read
+    if said.startswith("taint_high "):  # its count and codes are for ``results.stopped_sites``
+        return "taint_high", False
+    busy = _BUSY.fullmatch(said)
+    return (busy[1], True) if busy else (said, False)
 
 
 def order_losses(home: Path, order_id: str, now: float, days: int = ORDER_LOSS_DAYS) -> dict:
@@ -432,15 +459,24 @@ def order_losses(home: Path, order_id: str, now: float, days: int = ORDER_LOSS_D
         if conn is not None:
             conn.close()
     n = sum(k for _, k in rows_)
-    causes = []
-    for outcome, k in sorted(rows_, key=lambda r: (-r[1], str(r[0]))):
-        if outcome == "ok":
+    causes, pages = [], {}
+    for outcome, k in rows_:
+        code = _said(outcome)[0]
+        pages[code] = pages.get(code, 0) + k
+    for code, k in sorted(pages.items(), key=lambda r: (-r[1], r[0])):
+        if code == "ok":
             continue
         iv = score._interval(k, n)
-        code = str(outcome or "unknown")
         causes.append({"cause": clean(code, 60), "pages": k, "share": iv["share"], "lo": iv["lo"], "hi": iv["hi"],
                        "class": score._class_of(code)[0]})
     return {"days": days, "pages": n, "min_n": score.MIN_N, "causes": causes}
+
+
+def _lost(table: dict | None) -> dict:
+    """What the detectors keep out of the order's table, over all its pages (not the window of the causes): the table's own count
+    and lines, so the panel and the command line can't disagree."""
+    from . import results
+    return {"records": (table or {}).get("records_lost", 0), "lines": results.detector_lines(table or {})}
 
 
 def _page_whys(home: Path, order_id: str) -> dict[str, tuple[float, list[str]]]:
@@ -462,7 +498,7 @@ def _page_whys(home: Path, order_id: str) -> dict[str, tuple[float, list[str]]]:
 def order_fill(home: Path, order, now: float) -> dict:
     """How full each field of the order's rows is and why not (``orderfill.fill``), over every row, not only those the page shows."""
     from . import orderfill
-    got = orderfill.fill(home, order, order_table_raw(home, order, now)["rows"])
+    got = orderfill.fill_of(home, order, order_table_raw(home, order, now))
     for f in got["fields"]:
         f["left_out"] = [{**x, "why": clean(x["why"], 200)} for x in f["left_out"]]
     got["refused"] = [{**x, "why": clean(x["why"], 200)} for x in got["refused"]]
@@ -482,14 +518,18 @@ def order_trace(home: Path, order_id: str, now: float) -> dict:
     finally:
         if conn is not None:
             conn.close()
-    per_page: dict[str, int] = {}
+    lines: dict[str, list[dict]] = {}
     for r in orders.record_lines(home, order_id):
         if isinstance(r.get("page"), str):
-            per_page[r["page"]] = per_page.get(r["page"], 0) + 1
+            lines.setdefault(r["page"], []).append(r)
+    order = next((o for o in orders.load_all(home)[0] if o.id == order_id), None)
+    per_page = {page: orders.different(got, order) for page, got in lines.items()}   # a page read again counts its records once
     whys = _page_whys(home, order_id)
     out = []
     for url, host, status, added, fetched, outcome in rows_:
-        if fetched is None:
+        if fetched is None and status == "dropped":   # never read, and it won't be: not "waiting"
+            step, result, loss, at = "dropped", "", clean(_said(outcome)[0], 60), added
+        elif fetched is None:
             step, result, loss, at = "queued", "waiting for the explorer", None, added
         elif outcome == "ok":
             n = per_page.get(url, 0)
@@ -497,7 +537,10 @@ def order_trace(home: Path, order_id: str, now: float) -> dict:
             if n:
                 step, result = "handed off", f"{n} record" + ("" if n == 1 else "s")
         else:
-            step, result, loss, at = "fetched", "", clean(str(outcome or status or "unknown"), 60), fetched
+            code, waits = _said(outcome or status)
+            step, result, loss, at = "fetched", "", clean(code, 60), fetched
+            if waits and status == "queued":
+                step, result, loss = "queued", f"busy ({code.replace('_', ' ')}), asked again on a later day", None
         why_at, why = whys.get(url[:300], (0.0, []))
         # a line from before this read (less a second, as the log rounds its times) is about an earlier one, which this read replaced
         out.append({"at": at, "host": clean(host, 80), "step": step, "result": result, "loss": loss,
@@ -570,7 +613,9 @@ def orders_list(home: Path, now: float) -> dict:
     conn = _explorer_ro(home)
     pages = bytes_ = None
     try:
-        got = _rows_of(conn, "SELECT COUNT(*) FROM explorer_frontier WHERE fetched_at>=?", (now - now % 86400,))
+        count = "SELECT COUNT(*){} FROM explorer_frontier WHERE fetched_at>=?"
+        got = (_rows_of(conn, count.format(" + COALESCE(SUM(earlier_today), 0)"), (now - now % 86400,))   # a page read twice counts twice
+               or _rows_of(conn, count.format(""), (now - now % 86400,)))   # a database from before the column
         pages = int(got[0][0]) if got else None
         if conn is not None:
             from .db import ledger_sum
@@ -605,9 +650,10 @@ def order_table_raw(home: Path, order, now: float) -> dict:
     try:
         conn = connect_readonly(home)
     except (FileNotFoundError, sqlite3.Error):
-        return {"order": order.id, "columns": list(order.fields), "money": results.money_columns(order), "rows": [], "left_out": 0}
+        return results.with_stopped(home, {"order": order.id, "columns": list(order.fields), "money": results.money_columns(order),
+                                           "rows": [], "left_out": 0})
     try:
-        return results.order_table(conn, order, now)
+        return results.with_stopped(home, results.order_table(conn, order, now))
     finally:
         conn.close()
 
@@ -616,7 +662,8 @@ _ONE_LINK = re.compile(r"https?://\S+")
 
 
 def _link_text(v: str) -> str:
-    """A crawled link as text for a table cell: host and path, no query, no scheme. ``clean`` would show it as ``[link]``."""
+    """A crawled link as text for a table cell: host and path, no query, no scheme. ``clean`` would show it as ``[link]``.
+    A LinkedIn profile stays ``[link]``: ``clean`` knows its address without the scheme too."""
     try:
         sp = urlsplit(v)
     except ValueError:   # a text field's own words, never checked as an address
@@ -627,7 +674,8 @@ def _link_text(v: str) -> str:
 def order_table_for(home: Path, order, now: float, limit: int | None = TABLE_ROWS) -> dict:
     """The table for the page: at most ``limit`` rows (``total`` says how many there are). Cells are crawled text, so each goes through
     ``clean`` (a ``url`` field shows as host and path, and so does a text that is one link and nothing else, such as a licence's address,
-    which ``clean`` would show as ``[link]``); the page draws them as text."""
+    which ``clean`` would show as ``[link]``); the page draws them as text. The rows the order's
+    words and conditions left out go the same way, at most ``TABLE_ROWS`` of each."""
     table = order_table_raw(home, order, now)
     total = len(table["rows"])
     rows_ = table["rows"] if limit is None else table["rows"][:limit]
@@ -643,10 +691,15 @@ def order_table_for(home: Path, order, now: float, limit: int | None = TABLE_ROW
         def one(x: Any) -> Any:
             return _link_text(x) if kinds.get(name) == "url" or isinstance(x, str) and _ONE_LINK.fullmatch(x) else clean(x, 200)
         return [one(x) for x in v] if isinstance(v, list) else one(v)
-    for r in rows_:
+    gone = {key: table[key]["rows"][:TABLE_ROWS] for key in ("left_out_by_words", "left_out_by_keep") if key in table}
+    for r in [*rows_, *(r for some in gone.values() for r in some)]:
         r["fields"] = {k: cell(k, v) for k, v in r["fields"].items()}
         r["source"], r["stage"] = clean(r["source"], 80), clean(r["stage"], 40)
-    return {**table, "rows": rows_, "total": total}
+        r.pop("read_on", None)   # addresses as crawled, for the files and the check sheet: the page does not show them
+    out = {**table, "rows": rows_, "total": total}
+    for key, some in gone.items():
+        out[key] = {**table[key], "rows": some, "total": len(table[key]["rows"])}
+    return out
 
 
 def order_detail(home: Path, order_id: str, now: float) -> tuple[int, dict]:
@@ -657,9 +710,10 @@ def order_detail(home: Path, order_id: str, now: float) -> tuple[int, dict]:
     except orders.OrderError as e:
         return 404, {"error": clean(e, 300)}
     fc = forecast.forecast(order, home, now, others=orders.load_running(home))   # as ``order preview`` counts them
+    table = order_table_for(home, order, now)
     return 200, {"generated_at": now, "order": order.to_data(), "hash": digest, "row": _order_row(order, home, now),
                  "forecast": fc.as_json(), "forecast_lines": forecast.lines(fc), "trace": order_trace(home, order.id, now),
-                 "losses": order_losses(home, order.id, now), "table": order_table_for(home, order, now),
+                 "losses": {**order_losses(home, order.id, now), "lost": _lost(table)}, "table": table,
                  "fill": order_fill(home, order, now), "audit": _audit_rows(home, order.id),
                  "next_run": next_run(home, now), "required": order.required}
 

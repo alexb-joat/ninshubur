@@ -119,8 +119,8 @@ def truth(rep: dict) -> list[str]:
 
 
 # -- formatting -----------------------------------------------------------------------------------------------------
-def num(x: float, d: int = 2) -> str:
-    return f"{x:.{d}f}"
+def num(x: float | None, d: int = 2) -> str:
+    return "undefined" if x is None else f"{x:.{d}f}"  # evaluate writes null where a number cannot be computed
 
 
 def ci(lo_hi, d: int = 2) -> str:

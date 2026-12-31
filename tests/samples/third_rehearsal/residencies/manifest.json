@@ -1,0 +1,37 @@
+{
+ "note": "Invented pages on reserved .example hosts for artist and writer residencies, written without reading the program that reads them (24 Dec 2026).",
+ "hosts": {
+  "www.lanternfold.example": {
+   "default": {"status": 404, "body": "not found"},
+   "paths": {
+    "/": {"file": "index.html", "type": "text/html; charset=utf-8"},
+    "/residencies/": {"file": "residencies.html", "type": "text/html; charset=utf-8"},
+    "/residencies/page/2/": {"file": "residencies_page_2.html", "type": "text/html; charset=utf-8"},
+    "/residencies/saltmarsh-house-writers/": {"file": "residencies_saltmarsh-house-writers.html", "type": "text/html; charset=utf-8"},
+    "/residencies/brannock-print-fellowship/": {"file": "residencies_brannock-print-fellowship.html", "type": "text/html; charset=utf-8"},
+    "/residencies/ostrel-mountain-studios/": {"file": "residencies_ostrel-mountain-studios.html", "type": "text/html; charset=utf-8"},
+    "/residencies/our-year-in-residencies/": {"file": "residencies_our-year-in-residencies.html", "type": "text/html; charset=utf-8"},
+    "/residencies/pellow-lighthouse-residency/": {"file": "residencies_pellow-lighthouse-residency.html", "type": "text/html; charset=utf-8"},
+    "/residencies/varga-mill-translators/": {"file": "residencies_varga-mill-translators.html", "type": "text/html; charset=utf-8"},
+    "/residencies/juniper-yard-ceramics/": {"file": "residencies_juniper-yard-ceramics.html", "type": "text/html; charset=utf-8"},
+    "/residencies/tidewater-sound-lab/": {"file": "residencies_tidewater-sound-lab.html", "type": "text/html; charset=utf-8"},
+    "/residencies/aldergate-city-writer/": {"file": "residencies_aldergate-city-writer.html", "type": "text/html; charset=utf-8"},
+    "/residencies/fennimore-orchard-retreat/": {"file": "residencies_fennimore-orchard-retreat.html", "type": "text/html; charset=utf-8"},
+    "/residencies/corriedale-textile-residency/": {"file": "residencies_corriedale-textile-residency.html", "type": "text/html; charset=utf-8"},
+    "/about/": {"file": "about.html", "type": "text/html; charset=utf-8"},
+    "/contact/": {"file": "contact.html", "type": "text/html; charset=utf-8"},
+    "/privacy-policy/": {"file": "privacy-policy.html", "type": "text/html; charset=utf-8"}
+   }
+  },
+  "quillandkiln.example": {
+   "default": {"status": 404, "body": "not found"},
+   "paths": {
+    "/": {"file": "index.html", "type": "text/html; charset=utf-8"},
+    "/open-calls": {"file": "open-calls.html", "type": "text/html; charset=utf-8"},
+    "/open-calls?page=2": {"file": "open-calls_page-2.html", "type": "text/html; charset=utf-8"},
+    "/about": {"file": "about.html", "type": "text/html; charset=utf-8"},
+    "/privacy": {"file": "privacy.html", "type": "text/html; charset=utf-8"}
+   }
+  }
+ }
+}

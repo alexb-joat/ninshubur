@@ -12,7 +12,7 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -280,6 +280,36 @@ SCHEMAS: dict[str, dict] = {
             "updated_at": {"type": "datetime"},
         },
     },
+    # A US drug label from openFDA (adapter openfda, which joins openFDA's lists of texts into one text per field, so each is
+    # scanned). The day stays text, YYYYMMDD, and the adapter reads it: a label in force can be older than ``plausible`` allows a
+    # date to be. No company, person or package text is declared.
+    "fda_label.v1": {
+        "root": "results",
+        "max_items": 1,
+        "required": ["set_id"],
+        "fields": {
+            "set_id": {"type": "str", "max": 36, "pattern": r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z"},
+            "effective_time": {"type": "str", "max": 8, "pattern": r"^\d{8}\Z"},
+            "brand_names": {"type": "str", "max": 300, "text": True},
+            "generic_names": {"type": "str", "max": 300, "text": True},
+            "active_ingredients": {"type": "str", "max": 600, "text": True},
+            "drug_interactions": {"type": "str", "max": 10000, "text": True},
+            "contraindications": {"type": "str", "max": 10000, "text": True},
+            "boxed_warning": {"type": "str", "max": 10000, "text": True},
+        },
+    },
+    "fda_recall.v1": {
+        "root": "results",
+        "max_items": 100,
+        "required": ["recall_number", "product_description"],
+        "fields": {
+            "recall_number": {"type": "str", "max": 40, "pattern": r"^[A-Z0-9-]{3,40}\Z"},
+            "report_date": {"type": "str", "max": 8, "pattern": r"^\d{8}\Z"},
+            "classification": {"type": "enum", "values": ["Class I", "Class II", "Class III", "Not Yet Classified"]},
+            "product_description": {"type": "str", "max": 1000, "text": True},
+            "reason_for_recall": {"type": "str", "max": 1000, "text": True},
+        },
+    },
     # One entry of an RSS 2.0 or Atom 1.0 feed (adapter feed, rows built by parse/feedxml.py). No author or any person
     # field is declared. max_items 100 equals statuspage_summary.v1, the lowest cap of the list-shaped
     # schemas (hn_story.v1 and lever are 200 and up). The adapter hands over only a feed's newest 100 entries (feed.newest),
@@ -467,6 +497,32 @@ _MONTH_D_Y = re.compile(r"^(?P<m>[A-Za-z]{3,9})\.?\s+(?P<d>\d{1,2}),?\s+(?P<y>\d
 _MONTHS = {m.lower(): i for i, m in enumerate(
     ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
      "November", "December"], 1)}
+_WEEK_ONLY = re.compile(r"\d{4}-?W\d\d(?!-?\d)", re.ASCII)
+
+
+_END_OF_DAY = re.compile(r"^(\d{4}-?(?:\d\d-?\d\d|W\d\d-?\d)[Tt ])24((?::?00){0,2}(?:[.,]0+)?(?:Z|[+-][\d:.]+)?)$")
+
+
+def _iso_or_mail(s: str) -> datetime | None:
+    """ISO 8601 or RFC 2822 text as a datetime, without a zone when the text names none. 24:00 is the next day's midnight, as
+    Python itself reads it since 3.14."""
+    late = _END_OF_DAY.match(s)
+    try:
+        d = datetime.fromisoformat((f"{late[1]}00{late[2]}" if late else s).replace("Z", "+00:00"))
+        return d + timedelta(days=1) if late else d
+    except (ValueError, OverflowError):
+        pass
+    try:
+        return parsedate_to_datetime(s)
+    except (TypeError, ValueError, IndexError, OverflowError):  # OverflowError: a year or offset of twenty digits
+        return None
+
+
+def written_zone(value: Any) -> int | None:
+    """The offset from UTC, in seconds, that a text ``parse_when`` reads names (0 for ``Z``), or None when it names none."""
+    d = _iso_or_mail(value.strip()) if isinstance(value, str) and len(value) <= 64 else None
+    offset = d.utcoffset() if d is not None else None
+    return None if offset is None else int(offset.total_seconds())
 
 
 def parse_when(value: Any) -> float | None:
@@ -484,21 +540,17 @@ def parse_when(value: Any) -> float | None:
     s = value.strip()
     if not s or len(s) > 64:
         return None
-    try:
-        d = datetime.fromisoformat(s.replace("Z", "+00:00"))
-        return d.replace(tzinfo=d.tzinfo or UTC).timestamp()
-    except ValueError:
-        pass
-    try:
-        d = parsedate_to_datetime(s)
-        if d is not None:
+    if _WEEK_ONLY.match(s):  # Python reads an ISO week as its Monday; a week is no day
+        return None
+    d = _iso_or_mail(s)
+    if d is not None:
+        try:
             return d.replace(tzinfo=d.tzinfo or UTC).timestamp()
-    except (TypeError, ValueError, IndexError, OverflowError):  # OverflowError: a year or offset of twenty digits
-        pass
+        except (ValueError, OverflowError):
+            pass
     m = _MONTH_D_Y.match(s)
     if m:
-        name = m.group("m").lower()
-        month = _MONTHS.get(name) or _MONTHS.get(next((k for k in _MONTHS if k.startswith(name[:3])), ""), None)
+        month = _MONTH_WORDS.get(m.group("m").lower())  # the word or its usual short form: "Market 12, 2026" names no day
         if month:
             try:
                 return datetime(int(m.group("y")), month, int(m.group("d")), tzinfo=UTC).timestamp()
@@ -553,6 +605,7 @@ class Projection:
     checked: int = 0
     violations: int = 0
     dropped_rows: int = 0
+    dropped_ids: list = field(default_factory=list)  # each dropped row's ``id`` as the site sent it, else None
     findings: list[detectors.Finding] = field(default_factory=list)  # document-level (structure)
 
     @property
@@ -603,7 +656,8 @@ def _coerce(value: Any, spec: dict, now: float, *, allowlisted_hosts: tuple[str,
             return None, False
         return clean, True
     if t in ("date", "datetime"):
-        ts = parse_when(value)
+        # an order's ``date`` is the day the page wrote: a time and its offset after it don't move it to the UTC day
+        ts = parse_when((written_day(value) if any_date and t == "date" else None) or value)
         if ts is None or not (any_date or plausible(ts, now)):
             return None, False
         return ts, True
@@ -697,6 +751,12 @@ def _where(root: str | None, i: int | None, path: str | None) -> str:
     return out + (f".{path}" if path else "")
 
 
+def stored_id(value: Any, schema_id: str) -> str | int | None:
+    """``value`` as a row's ``id`` is stored under ``schema_id``, or None when it is not an id that schema takes."""
+    clean, ok = _coerce(value, get_schema(schema_id)["fields"]["id"], 0.0, allowlisted_hosts=(), taint_findings=[], det={})
+    return clean if ok else None
+
+
 def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg: dict | None = None,
             allowlisted_hosts: tuple[str, ...] = ()) -> Projection:
     """Keep only declared fields of each record under ``schema``.
@@ -732,6 +792,7 @@ def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg:
         at = None if single else i
         if not isinstance(rec, dict):
             p.dropped_rows += 1
+            p.dropped_ids.append(None)
             p.violations += 1
             p.checked += 1
             if live:
@@ -784,6 +845,7 @@ def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg:
                      codes=list(detectors.codes(taint)), where=_where(root, at, None))
         if bad_required:
             p.dropped_rows += 1
+            p.dropped_ids.append(rec.get("id"))
             if live:
                 missing = [n for n in required if n not in row]
                 HUB.emit("item", verdict="dropped", reason="required field missing or invalid: " + ", ".join(missing),

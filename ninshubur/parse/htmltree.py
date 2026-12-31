@@ -11,13 +11,22 @@ when a cap trips, parsing stops and ``Doc.limited`` is set so the caller can fla
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
 DROP = frozenset({"script", "style", "template", "iframe", "object", "embed", "svg", "noscript", "canvas", "audio", "video", "math"})
 VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"})
+FOREIGN = frozenset({"svg", "math"})  # other markup: <svg/> is a whole element, and so is any "<x/>" between these tags
 KEEP_ATTRS = frozenset({"href", "alt", "title", "itemprop", "itemtype", "itemscope", "class", "content", "datetime", "name", "property", "type", "rel"})
+# HTML lets a page leave out these closing tags. A tag here closes the open ones it names, up to the nearest tag of the second set.
+_ROW, _GROUP = frozenset({"td", "th", "tr"}), frozenset({"td", "th", "tr", "tbody", "thead", "tfoot", "caption"})
+_TABLE = frozenset({"table"})
+_LIST = frozenset({"ul", "ol", "menu", "dl", "table", "td", "th", "section", "article", "nav", "header", "footer", "main", "aside",
+                   "blockquote", "form", "figure", "fieldset", "details"})
+CLOSES = {"td": (frozenset({"td", "th"}), _TABLE | {"tr"}), "th": (frozenset({"td", "th"}), _TABLE | {"tr"}), "tr": (_ROW, _TABLE),
+          **{t: (_GROUP, _TABLE) for t in ("tbody", "thead", "tfoot")},
+          "li": (frozenset({"li"}), _LIST), "dt": (frozenset({"dt", "dd"}), _LIST), "dd": (frozenset({"dt", "dd"}), _LIST)}
 MAX_ATTR = 2048
 MAX_TEXT = 4096
 MAX_LD_BLOCK = 200_000
@@ -34,6 +43,7 @@ class Node:
     children: list[Node] = field(default_factory=list)
     texts: list[str] = field(default_factory=list)
     text_at: list[int] = field(default_factory=list)  # for each text, how many children came before it on the page
+    text_len: int = field(default=0, compare=False, repr=False)  # characters the parser put in ``texts``: it stops at MAX_TEXT
 
     @property
     def classes(self) -> tuple[str, ...]:
@@ -46,10 +56,13 @@ class Node:
     def own_text(self) -> str:
         return _WS.sub(" ", " ".join(self.texts)).strip()
 
-    def text(self, max_len: int = 500) -> str:
+    def text(self, max_len: int = 500, below: Callable[[Node], Iterable[Node]] | None = None) -> str:
+        """``below`` names the children to read instead of all of them; leaving out only those without any text in or under
+        them gives the same result."""
         parts: list[str] = []
         total = 0
-        for n in iter_nodes(self):
+        enough = max_len * 4
+        for n in iter_nodes(self, below):
             for t in n.texts:
                 if not t.strip():
                     continue
@@ -57,6 +70,10 @@ class Node:
                 total += len(t)
                 if total > max_len * 4:
                     break
+            if total > enough:  # what is kept is settled once the joined text is that long; looked at again at twice as much
+                if len(_WS.sub(" ", " ".join(parts)).strip()) >= max_len:
+                    break
+                enough = total * 2
         return _WS.sub(" ", " ".join(parts)).strip()[:max_len]
 
     def lines(self, max_lines: int = 8, max_len: int = 160) -> list[str]:
@@ -105,12 +122,12 @@ def in_page_order(node: Node) -> list[Node | str]:
     return out
 
 
-def iter_nodes(root: Node) -> Iterator[Node]:
+def iter_nodes(root: Node, below: Callable[[Node], Iterable[Node]] | None = None) -> Iterator[Node]:
     stack = [root]
     while stack:
         n = stack.pop()
         yield n
-        stack.extend(reversed(n.children))
+        stack.extend(reversed(n.children if below is None else below(n)))
 
 
 @dataclass
@@ -127,7 +144,14 @@ class Doc:
         return self.root.find_all(tag, pred)
 
     def links(self) -> list[tuple[str, str, Node]]:
-        return [(n.attrs["href"], n.text(200), n) for n in self.root.find_all("a") if n.attrs.get("href")]
+        # Links can stand inside one another, and each reads what is under it: elements with no text are looked for once.
+        texty: dict[int, list[Node]] = {}  # id of each node with text in or under it -> its children of that kind
+        for n in reversed(list(iter_nodes(self.root))):
+            kids = [c for c in n.children if id(c) in texty]
+            if n.texts or kids:
+                texty[id(n)] = kids
+        return [(n.attrs["href"], n.text(200, lambda x: texty.get(id(x), ())), n)
+                for n in self.root.find_all("a") if n.attrs.get("href")]
 
     def text(self, max_len: int = 20000) -> str:
         return self.root.text(max_len)
@@ -143,11 +167,22 @@ class _Parser(HTMLParser):
         self.max_nodes = max_nodes
         self.max_depth = max_depth
         self.drop_depth = 0  # > 0 while inside a dropped element
+        self.foreign = 0  # how many of those are <svg> or <math>
         self.ld_capture: list[str] | None = None
         self.ld_size = 0
         self.stopped = False
 
     # -- helpers
+    def _close(self, left_open: frozenset[str], within: frozenset[str]) -> None:
+        cut = 0
+        for i in range(len(self.stack) - 1, 0, -1):
+            if self.stack[i].tag in within:
+                break
+            if self.stack[i].tag in left_open:
+                cut = i
+        if cut:
+            del self.stack[cut:]
+
     def _attrs(self, attrs) -> dict[str, str]:
         out: dict[str, str] = {}
         for k, v in attrs:
@@ -161,8 +196,9 @@ class _Parser(HTMLParser):
         if self.stopped:
             return
         if self.drop_depth:
-            if tag in DROP:
+            if tag in DROP and tag not in VOID:  # <embed> has no end tag to wait for
                 self.drop_depth += 1
+                self.foreign += tag in FOREIGN
             return
         if tag == "script":
             a = dict(attrs)
@@ -175,8 +211,11 @@ class _Parser(HTMLParser):
             return
         if tag in DROP:
             self.doc.dropped += 1
-            self.drop_depth = 1
+            if tag not in VOID:
+                self.drop_depth, self.foreign = 1, int(tag in FOREIGN)
             return
+        if tag in CLOSES:
+            self._close(*CLOSES[tag])
         parent = self.stack[-1]
         if parent.depth + 1 > self.max_depth or self.doc.count >= self.max_nodes:
             self.doc.limited = True
@@ -189,6 +228,11 @@ class _Parser(HTMLParser):
             self.stack.append(node)
 
     def handle_startendtag(self, tag, attrs):
+        # "<svg/>" opens nothing, nor does "<style/>" inside an svg; "<script/>" in plain HTML opens a script, as in a browser
+        if tag in FOREIGN or (self.drop_depth and self.foreign and tag in DROP):
+            if not self.drop_depth and not self.stopped:
+                self.doc.dropped += 1
+            return
         self.handle_starttag(tag, attrs)
         if tag not in VOID and not self.drop_depth and not self.stopped and self.stack[-1].tag == tag:
             self.stack.pop()
@@ -201,8 +245,10 @@ class _Parser(HTMLParser):
             self.ld_capture = None
             return
         if self.drop_depth:
-            if tag in DROP or tag == "script":
+            if (tag in DROP and tag not in VOID) or tag == "script":  # a stray </embed> closes nothing
                 self.drop_depth -= 1
+                if tag in FOREIGN and self.foreign:
+                    self.foreign -= 1
             return
         for i in range(len(self.stack) - 1, 0, -1):
             if self.stack[i].tag == tag:
@@ -220,8 +266,9 @@ class _Parser(HTMLParser):
         if self.drop_depth or not data or not data.strip():
             return
         node = self.stack[-1]
-        if sum(len(t) for t in node.texts) < MAX_TEXT:
+        if node.text_len < MAX_TEXT:
             node.texts.append(data[:MAX_TEXT])
+            node.text_len += len(node.texts[-1])
             node.text_at.append(len(node.children))
 
     def handle_comment(self, data):

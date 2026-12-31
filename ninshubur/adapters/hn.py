@@ -19,11 +19,11 @@ from ..config import SourceConfig
 from ..items import DateRef, EntityRef, Item, apply_taint, item_uid
 from ..policy import host_of
 from ..schemas import sanitize_str
+from ..selfoffer import NOT_STORED, hide_phones, is_self_offer, small_talk, sort_comment
 from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register, run_projection
 
 QUERY_RE = re.compile(r"^[\w .+#-]{1,60}$")
 SEEKING_FREELANCER = re.compile(r"\bSEEKING\s+FREELANCER\b", re.IGNORECASE)
-SEEKING_WORK = re.compile(r"\bSEEKING\s+WORK\b", re.IGNORECASE)
 WHO_IS_HIRING = re.compile(r"^Ask HN: Who is hiring\b", re.IGNORECASE)
 FREELANCER_THREAD = re.compile(r"^Ask HN: Freelancer\b", re.IGNORECASE)
 ROLE_TERMS = ("sdr", "bdr", "sales development", "business development", "account executive", "sales", "growth",
@@ -46,6 +46,7 @@ JOB_TITLE = re.compile(rf"^(?:(?:{_JOB_FIELD}[\s/-]+)+(?:engineer|developer|mana
                        r"representative|director|researcher|recruiter)s?(?:\s*[,+&/].*)?|(?:head|vp|vice president|director)\s+of\s.+)$", re.IGNORECASE)
 CLOSED_POST = re.compile(r"\bno longer (?:accepting|hiring)\b|\bposition (?:is |has been )?filled\b", re.IGNORECASE)
 APPLY_PREFIX = re.compile(r"^apply(?: here| now)?\s*:\s*", re.IGNORECASE)
+LEGAL_END = re.compile(r"(?<!\w)(?:inc|co|ltd|corp)\.$", re.IGNORECASE)  # a final dot that ends a name, not a sentence
 HN_ITEM = "https://news.ycombinator.com/item?id="
 BASE = "https://hn.algolia.com/api/v1/search_by_date"
 COMPANY_SLUG = re.compile(r"[^a-z0-9]+")
@@ -62,7 +63,7 @@ class HackerNews:
                    "Which new tools or launches match the problems our profiles care about?"),
     )
 
-    read_params = ("role_terms",)  # decides which posts are kept as hiring, so a changed list reads the threads again (schedule.py)
+    read_params = ("role_terms", "keep_talk")  # decide which posts are kept, and as what, so a change reads the threads again (schedule.py)
 
     def plan(self, src: SourceConfig, state: dict, now: float) -> list[FetchPlan]:
         plans: list[FetchPlan] = []
@@ -123,18 +124,20 @@ class HackerNews:
         proj = run_projection(fetched, "hn_comment.v1", now, spec=self.spec)
         res = ParseResult(projection=proj)
         role_res = role_patterns(src.params.get("role_terms"))
+        keep_talk = src.params.get("keep_talk") is True  # any other value is no: it lets more people's comments in
         for row in proj.rows:
-            text = row.get("comment_text") or ""
+            written = row.get("comment_text") or ""
+            sort, text = sort_comment(written), hide_phones(written)
             cid = row["objectID"]
             common = dict(source=src.name, url=f"{HN_ITEM}{cid}", text=text, published_at=row["created_at"],
                           dates=[DateRef("posted", row["created_at"])], legal_basis=src.legal_basis, tier=3)
             attrs = {"hn_id": cid, "story_id": row.get("story_id"), "author": row.get("author")}
-            if SEEKING_FREELANCER.search(text):
+            if sort == "neither" and not (keep_talk and small_talk(written)):  # labelled here; the storage gate (``ingest``) drops it
+                item = Item(uid=item_uid(src.name, f"comment:{cid}"), kind="social", title=text[:80] or f"HN comment {cid}",
+                            attrs={**attrs, "classification": "SEEKING_WORK" if is_self_offer(written) else "UNCLEAR"}, **common)
+            elif SEEKING_FREELANCER.search(text):
                 item = Item(uid=item_uid(src.name, f"comment:{cid}"), kind="service_request", title=text[:80] or f"HN comment {cid}",
                             attrs={**attrs, "classification": "SEEKING_FREELANCER"}, **common)
-            elif SEEKING_WORK.search(text):
-                item = Item(uid=item_uid(src.name, f"comment:{cid}"), kind="social", title=text[:80] or f"HN comment {cid}",
-                            attrs={**attrs, "classification": "SEEKING_WORK"}, **common)
             else:
                 company = company_of(text)
                 roles = [t for t, rx in role_res if rx.search(text)]
@@ -150,7 +153,7 @@ class HackerNews:
                                 attrs={**attrs, "classification": "OTHER"}, **common)
             apply_taint(item, row)
             res.items.append(item)
-            if item.attrs.get("classification") != "SEEKING_WORK" and not item.tainted:
+            if item.attrs["classification"] not in NOT_STORED and not item.tainted:
                 # job boards the comment links become board candidates for a person (never fetched from here)
                 company = item.attrs.get("company") or company_of(text)
                 res.boards.extend((b.platform, b.board, common["url"], company) for b in board_links(text))
@@ -183,6 +186,6 @@ def company_of(text: str) -> str | None:
     if not head or CLOSED_POST.search(head):
         return None
     head = APPLY_PREFIX.sub("", head.strip("* ")).strip("* ").rstrip(": ")
-    if len(head) < 2 or len(head.split()) > 8 or head.endswith((".", "?", "!")) or JOB_TITLE.match(head):
+    if len(head) < 2 or len(head.split()) > 8 or head.endswith(("?", "!")) or (head.endswith(".") and not LEGAL_END.search(head)) or JOB_TITLE.match(head):
         return None
     return head

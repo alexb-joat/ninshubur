@@ -15,7 +15,9 @@ so these rules can only bring ``broken`` sooner, never later.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
+import errno
 import hashlib
 import json
 import math
@@ -29,14 +31,15 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 
-from . import admission, control, heartbeat, lockfile, sdnotify
+from . import admission, clockwatch, control, heartbeat, lockfile, sdnotify
 from .adapters.base import Adapter, FetchPlan, all_adapters, get_adapter, reader_version, source_hosts
 from .boards import OVERLAY
 from .config import Config, ConfigError, SourceConfig, load_config
-from .db import j, ledger_estimated, ledger_sum, one, rows, uj
-from .fetch import STOPPED, Fetcher, reachable
+from .db import UNREADABLE_SOURCES, j, ledger_estimated, ledger_sum, one, rows, uj, unreadable_sources, unreadable_text
+from .fetch import RETRY_AFTER_WAIT_MAX_S, STOPPED, Fetcher, reachable
 from .ingest import Ingestor, IngestReport
 from .live import HUB, LiveSocket, current_source
+from .pageview import VIEWS
 from .policy import Policy, host_of
 
 BROKEN_STATUSES = {401, 403, 404, 410}  # 401 and 403: the site said no; five in a row make that ADDRESS gone (see Addresses)
@@ -47,7 +50,16 @@ ADDRESSES = "addresses"  # the key in a source's ``state`` that holds the per-ad
 FOLLOWUPS = "followups"  # the key that holds the source's streak of runs with a refused follow-up link (``note_followups``)
 OTHER_RUNS = "other_failed_runs"  # how many runs of the current streak of failed runs had a failure that is no refusal (``note_other_run``)
 FAILED = "failed"  # the key that says a source's last run raised, and in which setting if one can be told (``_source_failed``)
+NO_ANSWER = "no_answer"  # the key that holds the source's streak of runs without one good answer (``note_no_answer``)
 FLOOR = "floor"  # the key that says the source was made broken by the floor (``note_floor``), so ``health`` can say why
+
+
+def _queue(followups: list[FetchPlan], seen_keys: set[str], nxt: list[FetchPlan]) -> None:
+    """Add to the next round the follow-ups not yet asked in this one."""
+    for fp in followups:
+        if fp.key not in seen_keys:
+            seen_keys.add(fp.key)
+            nxt.append(fp)
 
 
 def raised_at(e: BaseException) -> str:
@@ -107,6 +119,73 @@ def failed_text(name: str, state: dict) -> str | None:
     return f"Source {name} is not being read: {what}. `ninshubur run --source {name}` tries it again."
 
 
+# What is wrong with one feed's answer and says nothing against the others: its encoding or its size. Every other integrity
+# finding (another content type, a redirect off the site, a bomb, a bad certificate) still quarantines the whole source.
+ONE_FEED_CODES = frozenset({"invalid_utf8", "body_too_large"})
+UNREAD_FEEDS = "unread_feeds"  # state: {address: {"code", "since"}} of the feeds left out for one of those
+DROPPED_EVENTS = "dropped_events"  # state: {uid: {"host", "code", "since", "start"}} of the coming events no longer asked
+
+
+def shown_feed(address: str) -> str:
+    """A feed's address as a message names it: host and path only, since a private feed keeps its key in the query."""
+    return str(address).split("://", 1)[-1].split("?", 1)[0].split("#", 1)[0][:200]
+
+
+def unread_feeds_text(name: str, state: dict, *, full: bool = False) -> str | None:
+    """The sentence ``health`` and ``sources review`` show for a source's feeds left out, or None. A feed is named by its host
+    and a short mark of its address, because ``/healthz`` shows the sentence and a private feed keeps its key in the path or
+    the query; ``full`` (the terminal) adds the path."""
+    found = state.get(UNREAD_FEEDS)
+    if not isinstance(found, dict) or not found:
+        return None
+    named = []
+    for address, rec in sorted(found.items())[:MAX_GONE_LISTED]:
+        why = "over the size limit" if rec.get("code") == "body_too_large" else "not UTF-8 and not declared as Latin-1"
+        since = time.gmtime(rec["since"])
+        mark = hashlib.sha256(str(address).encode()).hexdigest()[:8]
+        named.append(f"{shown_feed(address) if full else host_of(str(address))} [{mark}] ({why}, {rec.get('code')}, since "
+                     f"{since.tm_mday} {time.strftime('%b', since)})")
+    more = f"; and {len(found) - MAX_GONE_LISTED} more" if len(found) > MAX_GONE_LISTED else ""
+    return f"Source {name} leaves out {'a feed' if len(found) == 1 else 'feeds'}: {'; '.join(named)}{more}."
+
+
+def read_marks(value: str | None) -> dict | None:
+    """``fetch_state.read_by`` as {source: reader}: a source reads an unchanged answer once, whoever else read it. None
+    for what an older version wrote (the reader alone) and for an answer nobody has read."""
+    if not value or not value.startswith("{"):
+        return None
+    try:
+        marks = json.loads(value)
+    except ValueError:
+        return None
+    return marks if isinstance(marks, dict) else None
+
+
+def failure_text(report: RunReport) -> str:
+    """What the line of ``run`` says of the requests that failed: the first one's cause, how many more there were, and the
+    next step. Empty when none did."""
+    if not report.failed:
+        return ""
+    what, cause = report.failed[0]
+    more = f" and {len(report.failed) - 1} more" if len(report.failed) > 1 else ""
+    if what == "address":
+        then = f"sources review {report.source} --clear" if report.health == "broken" else f"sources test {report.source}"
+        step = f"if the address is wrong, correct the source in config.yaml, then `ninshubur {then}`"
+    elif what == "event":
+        step = f"`ninshubur sources review {report.source}` lists the event sites that keep failing"
+    elif what == "flagged":
+        step = f"`ninshubur sources review {report.source}` shows what was found"
+    elif report.health in ("ok", "suspect"):
+        step = "a run after the next date asks again"
+    else:
+        step = f"`ninshubur sources review {report.source}` shows why the source stopped"
+    return f"{cause}{more}; {step}"
+
+
+class SourcePaused(Exception):
+    """A run named a source that a person paused: it is refused, and nothing is asked."""
+
+
 @dataclass
 class RunReport:
     source: str
@@ -115,6 +194,7 @@ class RunReport:
     unchanged: int = 0
     reread: int = 0  # of ``unchanged``: answers read all the same, because this version of the reader had not read them
     refused: int = 0
+    held_off: int = 0  # of those, requests not sent because the host's Retry-After has not passed: no failure of the source
     errors: int = 0
     ingests: list[IngestReport] = field(default_factory=list)
     health: str = "ok"
@@ -125,7 +205,11 @@ class RunReport:
     followup_status: int = 0  # the status of the last of those
     refused_status: int = 0  # the status of the last 401/403/404/410 of the run, from an address or a follow-up link
     stopped: bool = False  # the global STOP file refused the fetch: not a failure of the source, so it is not backed off
+    good: int = 0  # answers that were read, or that said nothing changed
+    last_bad: str = ""  # the code of the last answer that was not: ``http_500``, ``refused:robots``, a finding's code
     unadmitted: bool = False  # no current admission record (admission.py): nothing was asked, the source is left as it was
+    own_flagged: int = 0  # of ``errors``: feeds left out for their own encoding or size (``ONE_FEED_CODES``)
+    failed: list[tuple[str, str]] = field(default_factory=list)  # (what, cause) of each request behind ``errors``: see failure_text
 
     @property
     def stored(self) -> int:
@@ -332,6 +416,19 @@ def gone_addresses(state: dict) -> tuple[int, list[dict]]:
 MAX_GONE_LISTED = 3
 
 
+def dropped_text(state: dict, now: float) -> str | None:
+    """The line ``status`` prints for the coming events whose site is no longer asked, or None. ``health`` stays as it is while
+    the source's other sites answer (24 Dec 2026: one dead event site is no alarm)."""
+    found = state.get(DROPPED_EVENTS)
+    coming = [d for d in found.values() if d["start"] >= now] if isinstance(found, dict) else []
+    if not coming:
+        return None
+    coming.sort(key=lambda d: d["start"])
+    named = ", ".join(f"{d['host']} ({d['code'] or 'no code'})" for d in coming[:MAX_GONE_LISTED])
+    more = f" and {len(coming) - MAX_GONE_LISTED} more" if len(coming) > MAX_GONE_LISTED else ""
+    return f"{len(coming)} coming event{'' if len(coming) == 1 else 's'} no longer asked: {named}{more}"
+
+
 def gone_text(state: dict) -> str | None:
     """The one line that says which addresses of a source are gone, or None: ``1 of 24 addresses gone: host/path, 404 since
     3 Dec`` (at most ``MAX_GONE_LISTED`` named). Shown by ``status``, the page and ``health``, always this text."""
@@ -361,6 +458,26 @@ def note_followups(state: dict, report: RunReport, now: float, *, integrity: boo
         state[FOLLOWUPS] = rec
     elif report.changed + report.unchanged > 0 and not report.errors and not integrity:
         state.pop(FOLLOWUPS, None)
+
+
+def note_no_answer(state: dict, report: RunReport, now: float, *, others_answer: bool = False) -> None:
+    """The source's streak of runs that asked and got nothing usable (errors, refusals, answers we could not read), kept in
+    ``state["no_answer"]`` as ``{"n", "since", "last"}`` (``last`` is a code) so ``health`` can say so. One good answer ends
+    it: ``fail_count`` also counts a run where one of many addresses failed, and that source still brings something in.
+    ``others_answer``: the adapter knows that this run says nothing against the source (``still_answers`` of ``event_sites``)."""
+    if report.good or others_answer:
+        state.pop(NO_ANSWER, None)
+    elif report.errors or report.refused:
+        rec = no_answer(state) or {"n": 0, "since": now}
+        state[NO_ANSWER] = {"n": rec["n"] + 1, "since": rec["since"], "last": report.last_bad}
+
+
+def no_answer(state) -> dict | None:
+    """The streak ``note_no_answer`` keeps (``n``, ``since``, ``last``), or None (also for a record that makes no sense)."""
+    rec = state.get(NO_ANSWER) if isinstance(state, dict) else None
+    if not isinstance(rec, dict) or type(rec.get("n")) is not int or type(rec.get("since")) not in (int, float) or rec["n"] < 1:
+        return None
+    return rec
 
 
 def note_other_run(state: dict, fail_count: int, other: bool) -> None:
@@ -410,9 +527,25 @@ def followups(state) -> dict | None:
 # the watchdog after every tick that is not a lost cycle. This many lost ticks in a row, or a daemon that hangs and beats
 # nothing, and systemd kills it (SIGABRT; PYTHONFAULTHANDLER prints each thread's stack) and Restart=on-failure starts it.
 WATCHDOG_LOST_TICKS = 20
+# What a crawl writes about its source in ``sources``; a replay puts each of them back.
+CRAWL_COLUMNS = ("interval_s", "next_due_at", "last_run_at", "last_change_at", "fail_count", "reputation", "health", "health_reason",
+                 "state")
+
 # Due and not worked, but not the daemon's fault, so a restart would not help: the machine is offline, or another
-# process holds the crawl (a manual `run`). ``uptime`` counts crawl_busy as lost; the watchdog does not.
-WATCHDOG_EXCUSED = frozenset({"offline", "crawl_busy"})
+# process holds the crawl (a manual `run`), or the disk is full. ``uptime`` counts the last two as lost; the watchdog
+# does not. After another storage error (``store_error``) it does: a new process opens the database anew.
+WATCHDOG_EXCUSED = frozenset({"offline", "crawl_busy", "disk_full"})
+
+
+STORE_WAIT_S = 300.0       # after a crawl that this computer could not store: 5 minutes, then twice as long each time,
+STORE_WAIT_MAX_S = 3600.0  # up to an hour. What a page answered is lost each time, so each try downloads it whole again
+
+
+def storage_code(e: Exception) -> str:
+    """``disk_full`` for a database or a file that can't grow (no space, a quota), else ``store_error``."""
+    full = (getattr(e, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_FULL if isinstance(e, sqlite3.Error)
+            else getattr(e, "errno", None) in (errno.ENOSPC, errno.EDQUOT))
+    return "disk_full" if full else "store_error"
 
 
 def feeds_watchdog(*, due: bool, worked: bool, why: str) -> bool:
@@ -470,21 +603,28 @@ class Scheduler:
         self.cfg = cfg
         self.home = home
         self.fetcher = fetcher
+        fetcher.long_chain_is_a_failure = True  # a crawl asks again later; `order try` and the explorer are not scheduled
         self.ingestor = ingestor
         self._inbox = None  # the explorer hand-off's reader, made at the first tick (read_explorer_inbox)
         self.now = now
         self.rng = rng or random.Random()  # noqa: S311 — scheduling jitter / resampling, not security
         self.reachable = reachable
         self.offline_since: float | None = None
+        self.replayed: dict[str, dict | None] | None = None  # `run --replay`: each page's row of fetch_state before it
         self.jitter = float(cfg.get("scheduler", "jitter", default=0.10))
         self.max_concurrent = int(cfg.get("scheduler", "max_concurrent_sources", default=4))
         self.adapters: dict[str, Adapter] = {}
         self.readers = {n: reader_version(n) for n in all_adapters()}  # taken now: the code this process loaded
         self.after_tick = None  # optional callable run after each successful tick (digests, sinks)
+        self.machine = clockwatch.machine
+        self.ended: str | None = None  # "person": nobody misses this daemon when it is gone (the demo's)
+        self.watch_clock = True  # the demo's daemon turns it off: its data is invented
         self.before_suggest = None  # optional coroutine function awaited just before after_tick (new items' embeddings)
         self.crawl_busy = False  # the last tick found another process crawling (said once per wait in policy.jsonl)
+        self._store_failed: tuple[int, str, float] | None = None  # (crawls in a row not stored, storage_code, when)
         self._unadmitted: set[str] = set()  # sources already named in policy.jsonl as lacking an admission record
         self._unusable: set[str] = set()  # sources already said to be impossible to set up
+        self._unreadable: set[str] = set()  # sources already said to have a row that can't be read
         self._config_stamp = self._stamp()
 
     def _reader(self, adapter: Adapter, src: SourceConfig) -> str:
@@ -495,6 +635,14 @@ class Scheduler:
         if not given:
             return code
         return f"{code}+{hashlib.sha256(json.dumps(given, sort_keys=True, default=str).encode()).hexdigest()[:8]}"
+
+    def _mark_read(self, plan: FetchPlan, name: str, adapter: Adapter, src: SourceConfig) -> None:
+        row = one(self.conn, "SELECT read_by FROM fetch_state WHERE key=?", (plan.key,))
+        if row is None:
+            return
+        marks = read_marks(row["read_by"]) or {}
+        marks[name] = self._reader(adapter, src)
+        self.conn.execute("UPDATE fetch_state SET read_by=? WHERE key=?", (json.dumps(marks, sort_keys=True), plan.key))
 
     def adapter(self, name: str) -> Adapter:
         if name not in self.adapters:
@@ -544,9 +692,13 @@ class Scheduler:
     def watch_profiles(self, profiles: dict, on_change: Callable[[], object] | None = None) -> None:
         """Hand the daemon the profiles dict the rest of the process reads (the suggester's), so ``reload_profiles`` can
         put new profiles in it. ``on_change`` runs after each reload (the suggester rebuilds what it derived from them)."""
-        from .profiles import profiles_path
+        from .profiles import ProfileError, profiles_path
         self.profiles, self._profiles_on_change = profiles, on_change
-        self._profiles_seen = self._profiles_stamp(profiles_path(self.home))
+        try:
+            path = profiles_path(self.home)
+        except ProfileError:
+            path = None
+        self._profiles_seen = self._profiles_stamp(path)
 
     @staticmethod
     def _profiles_stamp(path: Path | None) -> tuple | None:
@@ -569,7 +721,10 @@ class Scheduler:
         if profiles is None:
             return False
         from .profiles import ProfileError, load_profiles, profiles_path
-        path = profiles_path(self.home)
+        try:
+            path = profiles_path(self.home)
+        except ProfileError:  # the file NINSHUBUR_PROFILES names is gone while the daemon runs: the old profiles stay
+            path = None
         seen = self._profiles_seen
         if path is not None and seen is not None and seen[0] == str(path):
             try:
@@ -602,17 +757,23 @@ class Scheduler:
 
     def sync_sources(self) -> list[str]:
         names = []
+        bad = unreadable_sources(self.conn)
+        for name, column in bad.items():
+            if name not in self._unreadable:  # once, not once per tick
+                self.ingestor.policy_log.write({"event": "source_row_unreadable", "source": name,
+                                                "detail": unreadable_text(name, column)})
+        self._unreadable = set(bad)
         for src in self.cfg.sources.values():
-            if not self._usable(src):
+            if src.name in bad or not self._usable(src):
                 continue
             self.ingestor.ensure_source(src, self.adapter(src.adapter).spec)
             names.append(src.name)
         for row in rows(self.conn, "SELECT name, adapter, health FROM sources"):
             if row["adapter"] == "explorer":  # the explorer's inbox source: never fetched, not in config by design
                 continue
-            if row["name"] not in self.cfg.sources:
+            if row["name"] not in self.cfg.sources and row["name"] not in bad:
                 self.ingestor.set_enabled(row["name"], False, "removed from config")
-                if row["health"] in ("ok", "suspect"):  # a quarantine or a lapsed review stays on record
+                if row["health"] == "ok":  # a suspicion, a quarantine or a lapsed review stays on record
                     self.ingestor.set_health(row["name"], "disabled", "removed from config")
         return names
 
@@ -632,13 +793,17 @@ class Scheduler:
         crawl lock and asking whether the network is up. ``run`` keeps it, so its report names the source and the fix."""
         now = self.now() if now is None else now
         out = []
-        for row in rows(self.conn, "SELECT * FROM sources WHERE enabled=1 AND health IN ('ok','suspect') ORDER BY next_due_at"):
+        for row in rows(self.conn, "SELECT * FROM sources WHERE enabled=1 AND health IN ('ok','suspect') "  # noqa: S608
+                                   f"AND name NOT IN ({UNREADABLE_SOURCES}) ORDER BY next_due_at"):
             src = self.cfg.sources.get(row["name"])
-            if src is None or not self._usable(src) or self.adapter(src.adapter).spec.on_demand:   # asked by a command (gold build), never by a run
+            if src is None or not self._usable(src):
                 continue
             due_at = src.review_due_at()
             if due_at is not None and due_at <= now:
-                self.ingestor.set_health(row["name"], "review_overdue", "trust review overdue (H8)")
+                if due_at <= self.ingestor.age_now():  # else not asked, and not stopped either: the clock may be wrong
+                    self.ingestor.review_lapsed(row["name"])
+                continue
+            if self.adapter(src.adapter).spec.on_demand:   # asked by a command (gold build), never by a run
                 continue
             if admitted_only and self.admission_refusal(src) is not None:  # said once in policy.jsonl, then quiet
                 continue
@@ -728,6 +893,9 @@ class Scheduler:
         src = self.cfg.sources[name]
         adapter = self.adapter(src.adapter)
         spec = adapter.spec
+        # The crawl read the config at its start, and has applied it to the rows: paused now means paused since then.
+        if (row := self.ingestor.source(name)) is not None and not row["enabled"]:
+            return RunReport(source=name, health=row["health"], note="not fetchable: paused")
         row = self.ingestor.ensure_source(src, spec)
         report = RunReport(source=name, health=row["health"])
         now = self.now()
@@ -736,6 +904,9 @@ class Scheduler:
             return report
         if row["health"] not in ("ok", "suspect"):
             report.note = f"not fetchable: health={row['health']}"
+            if row["health"] == "quarantined":
+                report.note += (f"; `ninshubur sources review {name}` shows why, and "
+                                f"`ninshubur sources review {name} --clear` releases it")
             return report
         if (why := self.admission_refusal(src)) is not None:
             report.note, report.unadmitted, report.next_due_at = why, True, float(row["next_due_at"])
@@ -743,12 +914,14 @@ class Scheduler:
         state = uj(row["state"])
         extra_hosts: set[str] = set()
         if "events" in spec.needs:
-            state["events"] = self.events_for(spec)
+            # an event on a denied host takes no place in the run: it is refused, which says nothing about its site
+            state["events"] = [ev for ev in self.events_for(spec) if not self.policy.host_denied(host_of(ev["url"]))]
         if spec.dynamic_hosts:
             extra_hosts = {host_of(ev["url"]) for ev in state.get("events", []) if ev.get("url")}
         extra_hosts |= source_hosts(adapter, src)  # hosts the person wrote into this source's params (feed): the same one gate
         queue: list[FetchPlan] = list(adapter.plan(src, state, now))
-        state.pop("events", None)  # not persisted
+        events = state.pop("events", [])  # not persisted
+        self.ingestor.drop_cut_addresses(name, src.params, [p.key for p in queue])
         state.pop(FAILED, None)  # planned again: what failed before is gone (a failure later in this run says so anew)
         problems = getattr(adapter, "plan_problems", lambda s: [])(src)
         if problems:
@@ -774,10 +947,18 @@ class Scheduler:
             report.note, report.next_due_at = "every address is waiting out its own wait", due_at
             return report
         integrity = await self._crawl(src, adapter, spec, state, queue, extra_hosts, report, boosted, now, addrs=addrs)
-        if report.stopped:  # nothing was asked, so nothing is learned: no state change, no backoff, due again after the resume
+        if report.stopped:  # no backoff, due again after the resume; only how the requests that did go out went is kept
+            if "answers" in state:  # or an old label is called the newest after a newer one failed
+                kept = {**uj(self.ingestor.source(name)["state"]), "answers": state["answers"]}
+                self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(kept), name))
             report.note = "all fetching is stopped"
             return report
         note_followups(state, report, now, integrity=integrity)
+        still_answers = getattr(adapter, "still_answers", None)
+        others_answer = bool(still_answers) and still_answers(src, state, events, now, asked=bool(queue))
+        note_no_answer(state, report, now, others_answer=others_answer)
+        if still_answers and not queue and not others_answer and no_answer(state) is None and (rec := adapter.given_up(state, events, now)):
+            state[NO_ANSWER] = rec
         self._reschedule(src, spec, report)
         self._wait_for_addresses(name, addrs)
         note_other_run(state, int(self.ingestor.source(name)["fail_count"]), report.errors > report.own_refusals + report.followup_refusals)
@@ -790,6 +971,20 @@ class Scheduler:
             note_floor(state, report.refused_status or addrs.standing_status(), fail, now)
             self.ingestor.set_health(name, "broken", floor_text(state))
         addrs.finish()
+        if UNREAD_FEEDS in state:  # a feed that left the config is not reported any more
+            state[UNREAD_FEEDS] = {a: r for a, r in state[UNREAD_FEEDS].items() if a in addrs.planned}
+            if not state[UNREAD_FEEDS]:
+                del state[UNREAD_FEEDS]
+        if hasattr(adapter, "dropped_events"):
+            known = state.get(DROPPED_EVENTS) or {}
+            state[DROPPED_EVENTS] = adapter.dropped_events(state, events, now)
+            for uid, d in state[DROPPED_EVENTS].items():
+                if uid not in known:
+                    self.ingestor.policy_log.write({"event": "event_dropped", "source": name, "uid": uid, "host": d["host"], "code": d["code"]})
+            if not state[DROPPED_EVENTS]:
+                del state[DROPPED_EVENTS]
+            elif not addrs.planned and not problems:
+                report.note = "nothing to ask: every event was read lately, is over or is no longer asked"
         self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
         addrs.flush()
         cur = self.ingestor.source(name)
@@ -826,15 +1021,18 @@ class Scheduler:
         ``dry_run`` parses but never ingests; parsed results go to ``collect``. ``addrs`` (a source's own run, not a lookup)
         takes each address's answer into its streaks. Returns whether an integrity finding ended the crawl."""
         name = src.name
+        resting = getattr(adapter, "resting", None) if addrs is not None else None
         integrity = False
         seen_keys = {p.key for p in queue}
         followed: dict[str, int] = {}  # derived links let through, per page they were found on
         for round_no in range(MAX_FOLLOWUP_ROUNDS + 1):
             nxt: list[FetchPlan] = []
-            for plan in queue:
+            for at, plan in enumerate(queue):
                 row = self.ingestor.source(name)
                 health = row["health"] if row else "ok"
                 if plan.derived_from:
+                    if resting and resting(state, plan, now):  # it failed run after run: left alone for a while
+                        continue
                     r = self.policy.allow_derived_link(plan.url, base_url=plan.derived_from, adapter=spec.name, anchor_text=plan.anchor_text,
                                                        already=followed.get(plan.derived_from, 0))
                     if r:
@@ -842,8 +1040,11 @@ class Scheduler:
                         report.refused += 1
                         continue
                     followed[plan.derived_from] = followed.get(plan.derived_from, 0) + 1
-                seen = one(self.conn, "SELECT read_by FROM fetch_state WHERE key=?", (plan.key,))
-                unread = seen is not None and seen["read_by"] != self._reader(adapter, src)
+                seen = one(self.conn, "SELECT * FROM fetch_state WHERE key=?", (plan.key,))
+                if self.replayed is not None:
+                    self.replayed.setdefault(plan.key, seen)
+                marks = read_marks(seen["read_by"]) if seen is not None else None
+                unread = seen is not None and (marks.get(name) if marks is not None else seen["read_by"]) != self._reader(adapter, src)
                 f = await self.fetcher.fetch(plan, src, spec, health=health, boosted=boosted, review_due_at=src.review_due_at(),
                                              extra_hosts=extra_hosts, unconditional=unread)  # a 304 would bring nothing to read
                 if f.error == STOPPED or (f.error and self.fetcher.stopped):
@@ -853,14 +1054,31 @@ class Scheduler:
                 codes = tuple(x.code for x in f.findings)
                 if f.error and f.error.startswith("refused:"):
                     report.refused += 1
-                    self._note(adapter, state, plan, ok=False, codes=(f.error,), now=now)
+                    if f.error in ("refused:retry_after", "refused:waits_unreadable"):  # nothing was asked: the page has not failed
+                        report.held_off += 1
+                    else:
+                        self._bad(adapter, state, plan, report, codes=(f.error,), now=now)
                     continue
                 own = addrs is not None and addrs.is_planned(plan)
+                shown = (plan.log_url or plan.url)[:200]
                 if addrs is not None and not f.error and not f.findings:  # a 200 with a finding is not a good answer (G43, A)
                     addrs.answer(plan, f.status)
+                address = Addresses.key(plan)
+                if spec.name == "feed" and f.findings and {x.code for x in f.findings} <= ONE_FEED_CODES:
+                    code = f.findings[0].code
+                    report.errors += 1
+                    report.own_flagged += 1
+                    report.failed.append(("flagged", f"{shown_feed(address)} not read ({code}), only that feed"))
+                    known = state.get(UNREAD_FEEDS, {}).get(address)
+                    if not dry_run and (not known or known.get("code") != code):  # one line, not one a run
+                        self.ingestor.flag_address(src, f)
+                        state.setdefault(UNREAD_FEEDS, {})[address] = {"code": code, "since": now}
+                    self._bad(adapter, state, plan, report, codes=codes, now=now)
+                    continue
                 if any(x.severity == "integrity" for x in f.findings):
                     if spec.dynamic_hosts:
                         report.errors += 1
+                        report.failed.append(("event", f"an answer that failed a safety check ({', '.join(codes)}) from {shown}"))
                         self.ingestor.policy_log.write({"event": "event_flagged", "source": name, "url": plan.log_url or plan.url,
                                                         "codes": list(codes), "detail": [x.detail for x in f.findings][:3]})
                         for x in f.findings:
@@ -871,28 +1089,44 @@ class Scheduler:
                                     (x.detail.lower(), plan.url, name, "event site moved to another host", now, now))
                         if not dry_run:
                             report.ingests.append(self.ingestor.ingest(src, spec, _flagged(f), f))
-                        self._note(adapter, state, plan, ok=False, codes=codes, now=now)
+                        self._bad(adapter, state, plan, report, codes=codes, now=now)
                         continue
                     if not dry_run:
                         report.ingests.append(self.ingestor.integrity_event(src, f))
                     integrity = True
+                    for i, left in enumerate(queue[at:]):  # the adapter hears of this one and of those no longer asked
+                        self._note(adapter, state, left, ok=False, codes=("not_asked" if i else "quarantined",), now=now)
                     break
                 if f.findings:
                     report.errors += 1
+                    report.failed.append(("flagged", f"an answer that failed a check ({', '.join(codes)}) from {shown}"))
                     if not dry_run:
                         report.ingests.append(self.ingestor.ingest(src, spec, _flagged(f), f))
-                    self._note(adapter, state, plan, ok=False, codes=codes, now=now)
+                    self._bad(adapter, state, plan, report, codes=codes, now=now)
                     continue
                 if f.error or f.status is None:
                     report.errors += 1
-                    self._note(adapter, state, plan, ok=False, codes=(f.error or "no_status",), now=now)
+                    report.failed.append(("event" if spec.dynamic_hosts else "later",
+                                          f"no answer from {shown} ({f.error or 'no status'})"))
+                    self._bad(adapter, state, plan, report, codes=(f.error or "no_status",), now=now)
                     continue
+                if f.status in (200, 304):
+                    state.get(UNREAD_FEEDS, {}).pop(address, None)
                 if f.status == 304 or (f.status == 200 and not f.changed and not dry_run and not unread):
+                    if seen is not None and marks is None and not unread and not dry_run:  # an older version's mark
+                        self._mark_read(plan, name, adapter, src)
                     report.unchanged += 1
+                    report.good += 1
                     self._note(adapter, state, plan, ok=True, codes=(), now=now)
+                    # The same page still links to the same subpages, and those may have changed: ask them all the same.
+                    if f.status == 200 and spec.name in VIEWS and round_no < MAX_FOLLOWUP_ROUNDS:
+                        with contextlib.suppress(Exception):  # nothing is stored from this: it was read before
+                            _queue(adapter.parse(src, f, now).followups, seen_keys, nxt)
                     continue
                 if f.status != 200:
                     report.errors += 1
+                    report.failed.append(("event" if spec.dynamic_hosts else "address" if own and f.status in BROKEN_STATUSES
+                                          else "later", f"HTTP {f.status} from {shown}"))
                     if f.status in BROKEN_STATUSES:
                         report.refused_status = f.status
                         if own:  # the planned address's own business (G43)
@@ -900,7 +1134,7 @@ class Scheduler:
                         else:  # a follow-up link: counts against the source, as before
                             report.followup_refusals += 1
                             report.followup_status = f.status
-                    self._note(adapter, state, plan, ok=False, codes=(f"http_{f.status}",), now=now)
+                    self._bad(adapter, state, plan, report, codes=(f"http_{f.status}",), now=now)
                     continue
                 if f.changed or dry_run:
                     report.changed += 1
@@ -909,6 +1143,8 @@ class Scheduler:
                     report.reread += 1
                 try:
                     parsed = adapter.parse(src, f, now)
+                    if parsed.left_out:
+                        report.note = "; ".join(filter(None, [report.note, parsed.left_out]))[:300]
                     if HUB.on:
                         emit_parse(src.name, plan, parsed)
                     if collect is not None:
@@ -919,7 +1155,7 @@ class Scheduler:
                         ing = self.ingestor.ingest(src, spec, parsed, f)
                         report.ingests.append(ing)
                         codes_after = tuple(ing.codes)
-                        self.conn.execute("UPDATE fetch_state SET read_by=? WHERE key=?", (self._reader(adapter, src), plan.key))
+                        self._mark_read(plan, name, adapter, src)
                 except sqlite3.Error:  # the database, not this answer: the tick reports it
                     raise
                 except Exception as e:  # noqa: BLE001 - a bug of ours on one answer: the source backs off, the others go on
@@ -928,14 +1164,12 @@ class Scheduler:
                     # The answer stays unread, so the next visit reads it. The error's own text can quote the page: not logged.
                     self.ingestor.policy_log.write({"event": "read_error", "source": name, "url": plan.log_url or plan.url,
                                                     "error": type(e).__name__, "where": raised_at(e)})
-                    self._note(adapter, state, plan, ok=False, codes=("read_error",), now=now)
+                    self._bad(adapter, state, plan, report, codes=("read_error",), now=now)
                     continue
+                report.good += 1
                 self._note(adapter, state, plan, ok=True, codes=codes_after, now=now)
                 if round_no < MAX_FOLLOWUP_ROUNDS:
-                    for fp in parsed.followups:
-                        if fp.key not in seen_keys:
-                            seen_keys.add(fp.key)
-                            nxt.append(fp)
+                    _queue(parsed.followups, seen_keys, nxt)
             if integrity or not nxt:
                 break
             queue = nxt
@@ -951,6 +1185,9 @@ class Scheduler:
         state = uj(row["state"])
         if row["health"] not in ("ok", "suspect"):
             report.note = f"not fetchable: health={row['health']}"
+            if row["health"] == "quarantined":
+                report.note += (f"; `ninshubur sources review {name}` shows why, and "
+                                f"`ninshubur sources review {name} --clear` releases it")
             return report, []
         if (why := self.admission_refusal(src)) is not None:
             report.note, report.unadmitted = why, True
@@ -979,6 +1216,10 @@ class Scheduler:
         cur = self.ingestor.source(name)
         report.health = cur["health"] if cur else "ok"
         return report, collected
+
+    def _bad(self, adapter, state: dict, plan: FetchPlan, report: RunReport, *, codes: tuple, now: float) -> None:
+        report.last_bad = str(codes[0]) if codes else ""
+        self._note(adapter, state, plan, ok=False, codes=codes, now=now)
 
     @staticmethod
     def _note(adapter, state: dict, plan: FetchPlan, *, ok: bool, codes: tuple, now: float) -> None:
@@ -1009,24 +1250,26 @@ class Scheduler:
         now = self.now()
         errors = report.errors
         if report.changed + report.unchanged:  # another address answered well: an address's own refusal (G43) is not the source's
-            errors -= report.own_refusals      # failure; every other failure still is, whatever else answered
+            errors -= report.own_refusals + report.own_flagged  # failure, nor is a feed left out for its encoding or size
         if report.changed > 0 and errors == 0:
             interval, fail = base, 0
-        elif errors > 0 or report.refused == report.fetched and report.fetched > 0:
+        elif errors > 0 or report.refused == report.fetched and report.fetched > report.held_off:  # all waiting: not a failure
             fail += 1
             interval = min(mx, base * (2 ** min(fail, 8)))
         elif report.unchanged > 0:
-            interval, fail = min(mx, int(interval * 1.5)), 0
+            interval, fail = min(mx, max(base, int(interval * 1.5))), 0
         else:
             interval = min(mx, max(base, interval))
         jittered = interval * (1 + self.rng.uniform(-self.jitter, self.jitter))
+        if src.base_interval_s:  # jitter never brings a run forward of the wait the person set
+            jittered = max(jittered, base)
         last_change = now if report.changed else row["last_change_at"]
         self.conn.execute("UPDATE sources SET interval_s=?, next_due_at=?, last_run_at=?, last_change_at=?, fail_count=?, updated_at=? WHERE name=?",
                           (interval, now + jittered, now, last_change, fail, now, src.name))
 
     # -- ticks ----------------------------------------------------------------------------------
     async def run_once(self, *, force: bool = False, only: str | None = None, admitted_only: bool = False) -> list[RunReport]:
-        """Fetch the due sources (or ``only``). Raises CrawlBusy while another process on this data folder crawls: the
+        """Fetch the due sources (or ``only``, which must not be paused: SourcePaused). Raises CrawlBusy while another process on this data folder crawls: the
         daemon's tick and a manual ``run`` never crawl at once. ``look`` and ``lookup`` take no lock: they fetch one page
         or one event, and the shared clock (pace.py) spaces their requests with the crawl's."""
         if control.stop_path(self.home).exists():  # fail closed: a stopped crawler plans nothing
@@ -1039,12 +1282,19 @@ class Scheduler:
         names = [only] if only else [r["name"] for r in self.due(force=force, admitted_only=admitted_only)]
         if only and only not in self.cfg.sources:
             raise KeyError(f"unknown source {only!r}")
+        if only and not self.cfg.sources[only].enabled:
+            raise SourcePaused(f"source {only} is paused; `ninshubur sources enable {only}` resumes it")
         unusable = []  # named in a person's run; the daemon says it once in policy.jsonl
         for n in ([only] if only else [] if admitted_only else list(self.cfg.sources)):
             src = self.cfg.sources[n]
             if (only or src.enabled) and (found := unusable_setting(src)) is not None:
                 unusable.append(RunReport(source=n, health="-", note=unusable_text(n, found[1])))
         names = [n for n in names if n in self.cfg.sources and unusable_setting(self.cfg.sources[n]) is None]
+        bad = unreadable_sources(self.conn)
+        if not admitted_only:  # named in a person's run, as above
+            unusable += [RunReport(source=n, health="-", note=unreadable_text(n, c)) for n, c in bad.items()
+                         if n == only or not only]
+        names = [n for n in names if n not in bad]
         sem = asyncio.Semaphore(max(1, self.max_concurrent))
 
         async def one_source(n: str) -> RunReport:
@@ -1053,11 +1303,30 @@ class Scheduler:
 
         # Sources whose adapter needs data from other sources (event_sites needs the events) run after the rest,
         # so a first run already has something to plan from.
+        before = {n: self.ingestor.source(n) for n in names} if self.replayed is not None else {}
         dependent = [n for n in names if self.adapter(self.cfg.sources[n].adapter).spec.needs]
         primary = [n for n in names if n not in dependent]
-        reports = list(await asyncio.gather(*(one_source(n) for n in primary)))
-        reports += list(await asyncio.gather(*(one_source(n) for n in dependent)))
+        try:
+            reports = list(await asyncio.gather(*(one_source(n) for n in primary)))
+            reports += list(await asyncio.gather(*(one_source(n) for n in dependent)))
+        finally:
+            self._forget_replay(before)
         return unusable + reports
+
+    def _forget_replay(self, before: dict[str, dict | None]) -> None:
+        """Put back what the replay wrote about its sources and pages: saved answers say nothing about when the live site
+        is due, whether it answers, or what it last served. Pausing stays as it is now, a person may have changed it."""
+        for name, row in before.items():
+            if row is not None:
+                self.conn.execute(f"UPDATE sources SET {', '.join(f'{c}=?' for c in CRAWL_COLUMNS)} WHERE name=?",  # noqa: S608 - constants
+                                  (*(row[c] for c in CRAWL_COLUMNS), name))
+        for key, row in (self.replayed or {}).items():
+            self.conn.execute("DELETE FROM fetch_state WHERE key=?", (key,))
+            if row is not None:
+                self.conn.execute(f"INSERT INTO fetch_state({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",  # noqa: S608 - its own columns
+                                  tuple(row.values()))
+        if self.replayed:
+            self.replayed.clear()
 
     async def network_ready(self) -> bool:
         """Whether a fixed host of any enabled source, or a host its params name (feed), is reachable. A laptop that
@@ -1091,15 +1360,29 @@ class Scheduler:
             self.ingestor.policy_log.write({"event": "explorer_inbox_error", "error": type(e).__name__, "detail": str(e)[:200]})
             return None
 
+    def look_at_clock(self, tick: float) -> None:
+        """The daemon's, before anything that goes by age (``clockwatch``). The sweep, lapsing reviews and expiring
+        suggestions go by the time it believes; right after a long gap the tick ends (``ClockWait``)."""
+        if not self.watch_clock:
+            return
+        state, said = clockwatch.look(self.conn, self.now(), tick, self.machine())
+        self.ingestor.known_time = state.known
+        if said:
+            self.ingestor.policy_log.write({"event": f"clock_{said}", **({"days": round(state.jump / 86400, 1)} if state.hold else {})})
+        if state.hold:
+            raise clockwatch.ClockWait
+
     def retention_sweep(self) -> dict | None:
         """Policy ``retention``, enforced once per ``sweep_every_s`` (an hour): see erase.sweep. None when not due."""
         from .erase import sweep_if_due
-        return sweep_if_due(self.conn, self.policy, self.now(), self.ingestor.policy_log, self.home)
+        gone = sweep_if_due(self.conn, self.policy, self.ingestor.age_now(), self.ingestor.policy_log, self.home, at=self.now())
+        clockwatch.went(self.conn, gone or {})
+        return gone
 
     def idle_event(self) -> dict:
         """What a viewer sees between fetches: nothing fetching, and which source is due next."""
-        row = one(self.conn, "SELECT name, next_due_at FROM sources WHERE enabled=1 AND health IN ('ok','suspect') "
-                             "ORDER BY next_due_at LIMIT 1")
+        row = one(self.conn, "SELECT name, next_due_at FROM sources WHERE enabled=1 AND health IN ('ok','suspect') "  # noqa: S608
+                             f"AND name NOT IN ({UNREADABLE_SOURCES}) ORDER BY next_due_at LIMIT 1")
         stopped = control.stop_path(self.home).exists()
         return {"step": "idle", "ts": round(time.time(), 3), "source": None, "verdict": "stopped" if stopped else "idle",
                 "reason": "all fetching is stopped" if stopped else "nothing fetching",
@@ -1120,7 +1403,8 @@ class Scheduler:
             row = self.conn.execute("SELECT COALESCE(MAX(id), 0) FROM fetches").fetchone()
             gate = self.fetcher.gate
             now = self.now()
-            waiting = any(st.retry_after_until > now or st.last_request_at + gate.min_gap > now for st in gate.hosts.values())
+            waiting = any(0 < gate.held(host) <= RETRY_AFTER_WAIT_MAX_S or st.last_request_at + gate.min_gap > now  # held: stored too
+                          for host, st in list(gate.hosts.items()))
             return int(row[0]), waiting
         except (sqlite3.Error, AttributeError, TypeError):
             return -1, False   # unreadable: no progress is claimed
@@ -1148,10 +1432,19 @@ class Scheduler:
                                why="" if moved else "crawl_stalled", online=online, slept_s=sleep.lap(), period_s=tick,
                                boot=heartbeat.boot_time(self.now()))
                 if moved:
+                    control.write_heartbeat(self.home, tick, now=self.now(), ended=self.ended)  # a long crawl is a daemon that is there; a hung one is not
                     sdnotify.notify("WATCHDOG=1")
         finally:
             if not crawl.done():
                 crawl.cancel()
+
+    def _store_wait(self) -> str:
+        """The code of a storage error the daemon still waits out before it asks a site again, or "". A clock set back
+        ends the wait early rather than stretching it."""
+        if self._store_failed is None:
+            return ""
+        n, code, at = self._store_failed
+        return code if 0 <= self.now() - at < min(STORE_WAIT_MAX_S, STORE_WAIT_S * 2 ** min(n - 1, 10)) else ""
 
     async def _daemon(self, *, stop: asyncio.Event | None = None, tick_s: float | None = None) -> None:
         tick = float(tick_s or self.cfg.get("scheduler", "tick_s", default=30))
@@ -1164,8 +1457,9 @@ class Scheduler:
             due = online = worked = None  # what this tick's heartbeat records; None: not asked
             why = ""
             steps = heartbeat.StepClock()  # the beat names the tick's slowest step, so a long gap between beats has a cause
-            control.write_heartbeat(self.home, tick, now=self.now())  # the page tells "running" from "not running" by this
+            control.write_heartbeat(self.home, tick, now=self.now(), ended=self.ended)  # the page tells "running" from "not running" by this
             try:
+                self.look_at_clock(tick)
                 self.reload_sources()
                 self.reload_profiles()
                 self.sync_sources()
@@ -1177,26 +1471,34 @@ class Scheduler:
                 # While the global STOP file exists the tick fetches nothing and does not even ask whether the network is
                 # up (that check opens connections); the local work after it (decay, hand-off, sweep, sinks) goes on.
                 due = not stopped and bool(self.due(admitted_only=True))
-                why = "stop_file" if stopped else ""
+                why = "stop_file" if stopped else self._store_wait() if due else ""
                 steps.mark("due")
-                if not stopped and (not due or (online := await self.network_ready())):
+                if not why and (not due or (online := await self.network_ready())):
+                    self.look_at_clock(tick)  # asking for the network can take seconds
                     try:
                         await self._crawl_with_beats(tick, sleep, online,
                                                      None if beat_at is None else time.monotonic() - beat_at)
                         self.crawl_busy = False
                         worked = due
+                        if due:
+                            self._store_failed = None
                     except CrawlBusy as e:  # a manual `run` (or a second daemon) is crawling: this tick's sources wait
                         if not self.crawl_busy:  # one line per wait, not one per tick
                             self.ingestor.policy_log.write({"event": "daemon_tick_waits_for_crawl", "holder": e.holder()})
                         self.crawl_busy = True
                         why = "crawl_busy"
+                    except (sqlite3.Error, OSError) as e:  # not the source's fault, so it stays due: the daemon waits instead
+                        self._store_failed = ((self._store_failed[0] if self._store_failed else 0) + 1, storage_code(e), self.now())
+                        raise
                 elif online is False:
                     why = "offline"
                 steps.mark("crawl")
+                self.look_at_clock(tick)  # the crawl can take minutes
                 self.ingestor.decay()
                 steps.mark("decay")
                 self.read_explorer_inbox()
                 steps.mark("explorer_inbox")
+                self.look_at_clock(tick)
                 self.retention_sweep()
                 steps.mark("sweep")
                 if self.before_suggest:
@@ -1205,8 +1507,15 @@ class Scheduler:
                 if self.after_tick:
                     self.after_tick()
                     steps.mark("suggest")
+            except clockwatch.ClockWait:
+                why = why or "clock_jump"
+                steps.mark("clock")
             except Exception as e:  # noqa: BLE001 - a daemon must survive a bad tick
                 self.ingestor.policy_log.write({"event": "tick_error", "error": type(e).__name__, "detail": str(e)[:200]})
+                if isinstance(e, (sqlite3.Error, OSError)) and storage_code(e) == "disk_full":
+                    # Whichever write failed. With nothing free it is the first one (the sources' rows), so no site is asked.
+                    why = "disk_full"
+                    due = bool(due) or self._store_failed is not None  # the crawl that could not be stored is still due
                 why = why or "tick_error:" + type(e).__name__
                 steps.mark("error")
             heartbeat.beat(self.home, "daemon", now=self.now(), due=bool(due), worked=bool(worked), why=why,
@@ -1269,9 +1578,16 @@ def health_label(row: dict) -> str:
 def status_summary(conn: sqlite3.Connection, now: float) -> dict:
     srcs = rows(conn, "SELECT name, adapter, tier, reputation, enabled, health, health_reason, interval_s, next_due_at, last_run_at, "
                       "last_change_at, fail_count, reviewed_at, review_every_days, state FROM sources ORDER BY name")
+    for s in srcs:
+        if s["name"] in (bad := unreadable_sources(conn)):  # shown, with nothing of its row that could fail to print
+            s.update(dict.fromkeys(("tier", "reputation", "enabled", "interval_s", "next_due_at", "fail_count"), 0),
+                     adapter="?",
+                     last_run_at=None, last_change_at=None, reviewed_at=None, review_every_days=None, state="{}",
+                     health="unreadable", health_reason=unreadable_text(s["name"], bad[s["name"]]))
     by_health: dict[str, int] = {}
     for s in srcs:
-        s["gone"] = gone_text(uj(s.pop("state")))  # the adapter's own state stays out of the summary
+        state = uj(s.pop("state"))
+        s["gone"], s["dropped"] = gone_text(state), dropped_text(state, now)  # the adapter's own state stays out of the summary
         by_health[health_label(s)] = by_health.get(health_label(s), 0) + 1
     held = one(conn, "SELECT COUNT(*) AS n FROM items WHERE held=1")
     tainted = one(conn, "SELECT COUNT(*) AS n FROM items WHERE tainted=1")

@@ -98,7 +98,8 @@
           after ? h('span', { class: 'dim small' }, ' (' + n0(after) + ' after requests, counted as requests)') : null));
       }
       if (e.urls_held) parts.push(h('div', null, n0(e.urls_held) + (e.urls_held === 1 ? ' URL' : ' URLs') + ' dropped on ' + n0(e.sites_held) + (e.sites_held === 1 ? ' site' : ' sites'),
-        e.urls_return ? h('span', { class: 'dim small' }, ' (they return when the site reopens; not in the cost)') : null));
+        e.urls_return ? h('span', { class: 'dim small' }, ' (they return when the site reopens; not in the cost)')
+          : e.urls_back ? h('span', { class: 'dim small' }, ` (${e.urls_back.toLocaleString('en-US')} of them return when their site reopens; those are not in the cost)`) : null));
       return h('tr', null,
         h('td', { class: 'n', 'data-label': 'Rank' }, String(i + 1)),
         h('td', { 'data-label': 'Cause' }, h('span', { class: 'code-name' }, e.cause), ' ', h('span', { class: 'dim small' }, e.stream)),

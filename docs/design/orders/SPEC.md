@@ -30,6 +30,7 @@ how:
     types: [Course]
     map: {name: name, provider: provider.name, starts: hasCourseInstance.startDate,
           price: offers.price, language: inLanguage, url: url}
+    labels: {price: [Tuition]}   # optional: a site's own label for a field, where the page only shows the value (docs/USAGE.md, 6h)
   recipes: off                # on: read pages without structured data with a stored recipe (docs/design/recipes/SPEC.md)
   person_fields: off          # on only when every source is allowed person data (policy person_data)
 much:
@@ -37,6 +38,8 @@ much:
   budget_share: 0.20          # of budgets.daily_bytes (50 MB today)
   stop: {records: 200, days: 30}   # different records, or days: whichever comes first; both optional
   look_again: 7d              # how often a page that gave records is read again
+leave_out: {name: [waitlist, "sold out"]}   # optional: words that keep a stored row out of the table (docs/USAGE.md, 6l)
+keep: {starts: {from: today}, price: {at_most: 50}}   # optional: conditions a stored row has to pass to be in the table (docs/USAGE.md, 6m)
 ```
 
 A map path is dotted property names; a list takes its first item that has the property. No expressions, no code.
@@ -82,6 +85,7 @@ ninshubur order preview ID                   # schema check, forecast, the exact
 ninshubur order apply ID --yes [--note TEXT] # registers the schema, queues the URLs, logs
 ninshubur order pause|resume ID
 ninshubur order results ID [--csv|--json]    # with the formula guard of `export`
+ninshubur order show ID                      # what each site gave, and why one gave no rows; reads only
 ninshubur order list | log [--last N] | undo [AUDIT_ID]
 ```
 
@@ -140,8 +144,9 @@ Shown in the preview and on apply. Every number comes from stored data or says i
   (20 pages a run, runs per calendar day measured from the heartbeat, the hours the machine slept included, refused runs
   left out); the pages its sites give in that many runs, as the explorer's own planner hands them out, with the pages of the
   other running orders in the queue: a run reads at most one page of a site, and a site's rung on the trial ladder caps its
-  day (a new site 1, on trial 5, admitted 20, stopped 0; `explorer` in the policy file can change the last two caps). On a
-  site that orders share the oldest page goes first, so a new order waits behind the pages an older one has there. The
+  day (a new site 1, on trial 5, admitted 20, stopped 0; `explorer` in the policy file can change the last two caps).
+  Running orders take turns for the places of a run, and a place one can't use goes to the next that can. Each order's
+  own pages keep their ranking, so on a site that orders share either one's page may be read first. The
   number is the first day's, in which a new site's first clean page puts it on trial; a second number says what the order
   gets once its sites are admitted. Both count on pages always waiting on the order's sites; pages no order asked for share
   the same runs and bytes, and the forecast says so.

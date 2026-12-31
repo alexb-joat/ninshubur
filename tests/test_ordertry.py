@@ -209,7 +209,8 @@ def test_a_try_changes_only_the_fetch_log_and_the_shared_clock(home, policy):
     assert r.go().verdict == "read"
     after = snapshot(home)
     changed = {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
-    assert changed == {"explorer/logs/fetch.jsonl", "explorer/pace.db"}, changed
+    turns = {k for k in changed if k.startswith("explorer/turns/")}  # one empty lock file: the site's turn (pace.py)
+    assert len(turns) == 1 and changed - turns == {"explorer/logs/fetch.jsonl", "explorer/logs/requests.jsonl", "explorer/pace.db"}, changed
 
 
 def test_a_try_makes_no_explorer_folder_database_row_or_candidate_when_there_is_none(home, policy):
@@ -217,7 +218,9 @@ def test_a_try_makes_no_explorer_folder_database_row_or_candidate_when_there_is_
     r = Rig(home, policy)
     assert r.go().verdict == "read"
     assert not (home / "explorer" / "explorer.db").exists()
-    assert {p.relative_to(home).as_posix() for p in (home / "explorer").rglob("*") if p.is_file()} == {"explorer/logs/fetch.jsonl", "explorer/pace.db"}
+    made = {p.relative_to(home).as_posix() for p in (home / "explorer").rglob("*") if p.is_file()}
+    turns = {k for k in made if k.startswith("explorer/turns/")}  # one empty lock file: the site's turn (pace.py)
+    assert len(turns) == 1 and made - turns == {"explorer/logs/fetch.jsonl", "explorer/logs/requests.jsonl", "explorer/pace.db"}
 
 
 def test_a_refusal_before_any_request_makes_no_explorer_folder(home, policy):

@@ -56,7 +56,9 @@ def ok(model: str | None = "haiku", tin: int = 1000, tout: int = 200, text: str 
 class Server:
     """Answers each request from a list of responses (or callables) in order, recording what it was sent."""
 
-    def __init__(self, *answers, models_owner: str = "library"):
+    def __init__(self, *answers, models_owner: str = "library", show=None):
+        self.show = show  # what /api/show answers; None: a server that has no such page
+        self.shown: list[str] = []
         self.answers = list(answers)
         self.requests: list[httpx.Request] = []
         self.models_owner = models_owner
@@ -64,6 +66,11 @@ class Server:
     async def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
             return httpx.Response(200, json={"data": [{"id": "qwen", "owned_by": self.models_owner}]})
+        if request.url.path.endswith("/api/show"):
+            self.shown.append(json.loads(request.content)["model"])
+            if isinstance(self.show, Exception):
+                raise self.show
+            return self.show or httpx.Response(404, text="404 page not found")
         self.requests.append(request)
         a = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
         if isinstance(a, Exception):
@@ -761,3 +768,99 @@ def test_the_local_key_goes_with_the_model_list_and_501_means_there_is_none(home
 
     client, _, _ = make(home, NoList(ok(model=None)), env={"LOCAL_KEY": "sk-invented"})
     assert run(call(client, slot="local")).text == '{"qualified": true}' and asked == ["Bearer sk-invented"]
+
+
+# -- a local address that passes text on --------------------------------------------------------------
+# Ollama answers for its cloud models on 127.0.0.1 and sends the text to its own servers.
+STUB = {"remote_host": "https://models.invalid:443", "remote_model": "invented:70b", "details": {}}
+
+
+@pytest.mark.parametrize("model", ["invented:70b-cloud", "invented:cloud", "invented:70b-CLOUD", " invented:Cloud ",
+                                   "maker.invalid/invented:8b-cloud"])
+def test_a_model_named_as_a_cloud_model_is_not_local(home, model):
+    write_cfg(home, local={"model": model})
+    server = Server(ok())
+    client, _, _ = make(home, server)
+    with pytest.raises(Refused) as e:
+        run(call(client, "local"))
+    assert e.value.code == "local_is_remote" and e.value.fatal and server.requests == [] and server.shown == []
+
+
+@pytest.mark.parametrize("llm", [{"embed_model": "invented-embed:cloud"}, {"params": {"model": "invented:cloud"}},
+                                 {"params": {"model": 7}}])
+def test_the_name_that_is_sent_is_the_name_that_is_checked(home, llm):
+    write_cfg(home, local=llm)
+    server = Server(ok())
+    client, _, _ = make(home, server)
+
+    async def go():
+        try:
+            if "embed_model" in llm:
+                return await client.embed(["text"])
+            return await client.chat("local", [{"role": "user", "content": PROMPT}])
+        finally:
+            await client.aclose()
+
+    with pytest.raises(Refused) as e:
+        run(go())
+    assert e.value.code == "local_is_remote" and server.requests == []
+
+
+@pytest.mark.parametrize("show", [STUB, {"remote_host": STUB["remote_host"]}, {"remote_model": "invented:70b"}])
+def test_a_cloud_model_under_another_name_is_not_local(home, show):
+    """``ollama cp`` gives a cloud model any name; only the server knows what it is."""
+    write_cfg(home, local={"model": "helper"})
+    server = Server(ok(), show=httpx.Response(200, json=show))
+    client, _, _ = make(home, server)
+    with pytest.raises(Refused) as e:
+        run(call(client, "local"))
+    assert e.value.code == "local_is_remote" and server.requests == [] and server.shown == ["helper"]
+
+
+@pytest.mark.parametrize("show", [httpx.Response(503), httpx.Response(429), httpx.Response(401), httpx.Response(403),
+                                  httpx.Response(400), httpx.Response(302, headers={"Location": "/elsewhere"}),
+                                  httpx.Response(200, text="<html>"), httpx.Response(200, json=[]),
+                                  httpx.ConnectError("refused"), httpx.ReadTimeout("slow")])
+def test_an_unclear_answer_about_a_model_sends_nothing(home, show):
+    write_cfg(home)
+    server = Server(ok(), show=show)
+    client, _, _ = make(home, server)
+    with pytest.raises(LLMError):
+        run(call(client, "local"))
+    assert server.requests == []
+
+
+@pytest.mark.parametrize("show", [httpx.Response(404, json={"error": "model 'qwen2.5:7b' not found"}), httpx.Response(405),
+                                  httpx.Response(501), httpx.Response(200, json={"error": "Unexpected endpoint or method."}),
+                                  httpx.Response(200, json={"details": {}, "remote_host": "", "remote_model": ""})])
+def test_a_model_on_this_machine_and_a_server_that_is_not_ollama_still_answer(home, show):
+    write_cfg(home, local={"model": "cloud-tools:7b"})  # "cloud" in a name says nothing
+    server = Server(ok(model=None), show=show)
+    client, _, _ = make(home, server)
+    run(call(client, "local", person_data=True))
+    assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize("base, asked", [(LOCAL, "http://127.0.0.1:11434/api/show"),
+                                         ("http://127.0.0.1:8080/ollama/v1/", "http://127.0.0.1:8080/ollama/api/show")])
+def test_the_model_is_asked_about_once_at_the_servers_own_address(home, base, asked):
+    write_cfg(home, local={"base_url": base})
+    seen: list[str] = []
+
+    class Watched(Server):
+        async def __call__(self, request):
+            if request.url.path.endswith("/api/show"):
+                seen.append(str(request.url))
+            return await super().__call__(request)
+
+    client, _, _ = make(home, Watched(ok(model=None)))
+
+    async def go():
+        try:
+            for _ in range(2):
+                await client.chat("local", [{"role": "user", "content": PROMPT}])
+        finally:
+            await client.aclose()
+
+    run(go())
+    assert seen == [asked]

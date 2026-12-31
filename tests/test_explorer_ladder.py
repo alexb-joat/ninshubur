@@ -516,14 +516,14 @@ def test_a_link_that_is_no_page_stops_nothing_and_counts_as_no_yield(home, polic
     """Second review, 20 Nov: any followed link that answered with another content type (a PDF, llms.txt, a feed)
     stopped its whole site for good as an integrity failure. The live queue held one such link to a site in trial."""
     pdf = {"status": 200, "headers": {"Content-Type": "application/pdf"}, "body": "%PDF-1.7 never read"}
-    pages = {"/": html("Home", links=["/programme.pdf"]), "/programme.pdf": pdf}
+    pages = {"/": html("Home", links=["/programme"]), "/programme": pdf}
     e = Env(home, policy, {("one.example", "*"): site(pages), ("doc.example", "*"): site({"/": pdf})})
     e.fr.offer("https://one.example/")
     e.cycle()
     assert e.stage("one.example") == "trial"
     e.clock.t += 3600
     line = e.cycle().lines[0]
-    assert line.url.endswith("/programme.pdf") and line.code == "content_type_mismatch" and not line.stopped
+    assert line.url.endswith("/programme") and line.code == "content_type_mismatch" and not line.stopped
     assert e.stage("one.example") == "trial" and line.bytes == 0
     row = e.fr.conn.execute("SELECT clean_fetches, since_useful FROM explorer_sites WHERE site='one.example'").fetchone()
     assert tuple(row) == (1, 2)  # no clean page gained, one more page without yield
@@ -589,3 +589,40 @@ def test_a_site_that_does_not_answer_while_online_is_still_counted(home, policy)
     down, up = e.cycle(online=lambda: True).lines
     assert down.code == "probe_no_answer" and up.code == "ok"
     assert e.fr.conn.execute("SELECT probe_misses FROM explorer_sites WHERE site='down.example'").fetchone()[0] == 1
+
+
+def test_a_site_that_asks_to_be_left_a_week_keeps_its_other_urls_queued_and_loses_nothing(home, policy):
+    """A week-long Retry-After on one page: the site's other queued URL is neither asked nor marked failed."""
+    answer = {"status": 429, "headers": {"Retry-After": "604800", "Content-Type": "text/html"}, "body": "slow down"}
+    pages = {"/": answer, "/b": html("Second")}
+    e = Env(home, policy, {("busy.example", "*"): site(pages)})
+    e.fr.offer("https://busy.example/")
+    e.fr.offer("https://busy.example/b")
+    e.cycle()
+    asked = len(e.seen.calls)
+    e.clock.t += 2 * 86400
+    assert not e.cycle().lines and len(e.seen.calls) == asked
+    assert {r[0] for r in e.fr.conn.execute("SELECT status FROM explorer_frontier")} == {"queued"}
+    assert e.fr.conn.execute("SELECT probe_misses FROM explorer_sites WHERE site='busy.example'").fetchone()[0] == 0
+
+
+def test_a_week_asked_on_robots_txt_leaves_the_url_queued_and_the_site_without_a_miss(home, policy):
+    def busy(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, headers={"Retry-After": "604800"}, text="later")
+    e = Env(home, policy, {("busy.example", "*"): busy})
+    e.fr.offer("https://busy.example/")
+    line = e.cycle().lines[0]
+    assert line.code == "retry_after" and not line.stopped
+    assert e.fr.conn.execute("SELECT status FROM explorer_frontier").fetchone()[0] == "queued"
+    assert e.fr.conn.execute("SELECT probe_misses FROM explorer_sites WHERE site='busy.example'").fetchone()[0] == 0
+
+
+def test_unreadable_waits_leave_the_url_queued_and_the_site_without_a_miss(home, policy):
+    e = Env(home, policy, {})
+    (home / "explorer").mkdir(parents=True, exist_ok=True)
+    (home / "explorer" / "pace.db").write_bytes(b"this is no database, " * 500)
+    e.fr.offer("https://busy.example/")
+    line = e.cycle().lines[0]
+    assert line.code == "waits_unreadable" and not line.stopped and not e.seen.calls
+    assert e.fr.conn.execute("SELECT status FROM explorer_frontier").fetchone()[0] == "queued"
+    assert e.fr.conn.execute("SELECT probe_misses FROM explorer_sites WHERE site='busy.example'").fetchone()[0] == 0

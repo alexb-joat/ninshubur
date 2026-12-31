@@ -164,3 +164,55 @@ def test_deep_nesting_is_limited_not_fatal():
     doc = parse_html((M / "deep_nesting.html").read_bytes())
     ext = extract(doc, "https://event.example/")
     assert "structure_limit" in ext.notes and ext.persons == []
+
+
+def _a(href: str, inner: str) -> str:
+    return f"<li><a href='{href}'>{inner}</a></li>"
+
+
+def _org_names(html: str) -> list[str]:
+    return [o["name"] for o in extract(parse_html(html), "https://event.example/sponsors").orgs]
+
+
+_LOGOS = "<ul>" + "".join(_a(f"https://{n}.example", f"<img alt='{n.title()} logo'>") for n in ("acme", "bolt")) + "</ul>"
+_MENU = "<nav><ul>" + _a("/", "Home") + _a("/agenda", "Agenda") + "</ul></nav>"
+_LINKS = "<ul>" + _a("https://social.example/x", "Follow us") + _a("https://venue.example", "Book a room") + "</ul>"
+
+
+@pytest.mark.parametrize("page", [
+    f"<html><body>{_MENU}<main><h1>Our Sponsors</h1>{_LOGOS}</main><footer>{_LINKS}</footer></body></html>",
+    f"<body>{_MENU}<h1>Our Sponsors</h1>{_LOGOS}<footer>{_LINKS}</footer></body>",
+    f"<div>{_MENU}<main><h1>Agenda</h1></main><footer><h4>Our sponsors</h4>{_LOGOS}</footer></div>",
+])
+def test_menu_and_footer_links_are_not_sponsors(page):
+    assert _org_names(page) == ["Acme", "Bolt"]
+
+
+def _cards(cls: str, names: list[str], second: str) -> str:
+    cards = "".join(f"<div class='{cls}'><img src='x.jpg'><h3>{n}</h3>{f'<p>{second}</p>' if second else ''}</div>" for n in names)
+    return f"<div>{cards}</div>"
+
+
+def _person_names(html: str) -> list[str]:
+    return [p["name"] for p in extract(parse_html(html), "https://summit.example/").persons]
+
+
+_SPEAKERS = ["Ana Toko", "Bo Lindqvist", "Cai Moreau"]
+_TRACKS = ["Machine Learning", "Cloud Native", "Data Engineering", "Developer Experience"]
+
+
+@pytest.mark.parametrize("heading", [
+    "<h2>Referenten</h2>", "<h2>Govornici</h2>", "<h2>Line-up</h2>", "<h2>Faculty</h2>", "<h2>Presenters</h2>", "<h3>Speakers</h3>",
+    "<h2><span><b>Speakers</b></span></h2>", "<h2>Our speakers</h2>", "<h2>What attendees say</h2>",
+])
+@pytest.mark.parametrize("job", ["Event Manager", "Marketing Manager"])
+def test_speakers_with_a_name_only_are_not_traded_for_people_with_job_titles(heading, job):
+    page = f"<section id='speakers'>{heading}{_cards('card', _TRACKS, '')}</section>{_cards('crew', _SPEAKERS, job)}"
+    assert _person_names(page) == _TRACKS
+
+
+@pytest.mark.parametrize("label", ["Keynote Speaker", "Featured Speaker", "Workshop Session"])
+def test_a_label_above_the_name_is_not_stored_as_the_person(label):
+    page = "".join(f"<div class='c'><span>{label}</span><img src='x.jpg'><h3>{n}</h3><p>CTO at Acme</p></div>" for n in _SPEAKERS)
+    persons = extract(parse_html(f"<div>{page}</div>"), "https://summit.example/").persons
+    assert [(p["name"], p["title"], p["company"]) for p in persons] == [(n, "CTO", "Acme") for n in _SPEAKERS]

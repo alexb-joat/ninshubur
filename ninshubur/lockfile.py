@@ -5,8 +5,9 @@ pid, and removed when the writer ends, however it ends. ``settings.exclusive`` a
 so does a crawl (``schedule.Scheduler.run_once``), which holds ``crawl.lock`` for minutes and so renews it (``renew_s``).
 
 A lock left behind by a writer that was killed (SIGKILL, the OOM killer, a power cut) is taken over: its pid is gone, or it
-is older than ``STALE_S``, which no write comes near and a renewed lock never reaches. A lock held by a live writer is
-never removed."""
+is older than ``STALE_S``, which no write comes near and a renewed lock never reaches. A writer that slept for longer than
+that (a laptop closed in the middle of a write) may find its lock taken over when it wakes: it then renews and removes only
+its own file, never the lock of the writer that has it now."""
 from __future__ import annotations
 
 import contextlib
@@ -36,13 +37,23 @@ def held(path: Path, busy: type[Exception], *, renew_s: float | None = None) -> 
             fd = _create(path)
         except FileExistsError:
             raise busy(str(path)) from None
+    # The file stays open while held: an inode in use is never given to another file, so the lock of a later writer can't pass for
+    # this one. Windows can't remove an open file, so there it is closed before the block runs, and _still looks at the pid too.
+    windows, mine = os.name == "nt", None
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:  # closed before the unlink below, which Windows needs
+        try:
+            if not windows:
+                mine = os.fstat(fd)
             if hasattr(os, "fchmod"):
                 os.fchmod(fd, 0o600)
-            f.write(f"pid {os.getpid()}\n")
+            os.write(fd, _text())
+            if windows:  # asked while open, when nobody can move the file away: the path is surely this one
+                mine = os.stat(path)
+        finally:
+            if windows:
+                os.close(fd)
         done = threading.Event()
-        renewer = threading.Thread(target=_renew, args=(path, renew_s, done), name=f"renew {path.name}", daemon=True) \
+        renewer = threading.Thread(target=_renew, args=(path, mine, renew_s, done), name=f"renew {path.name}", daemon=True) \
             if renew_s else None
         if renewer:
             renewer.start()
@@ -53,13 +64,33 @@ def held(path: Path, busy: type[Exception], *, renew_s: float | None = None) -> 
             if renewer:  # stopped before the unlink, so it never touches a lock someone takes after us
                 renewer.join()
     finally:
-        path.unlink(missing_ok=True)
+        try:
+            if mine is None or _still(path, mine):  # None: it failed a moment after the file was made, so the file is ours
+                path.unlink(missing_ok=True)
+        finally:
+            if not windows:
+                os.close(fd)
 
 
-def _renew(path: Path, every: float, done: threading.Event) -> None:
+def _text() -> bytes:
+    return f"pid {os.getpid()}\n".encode()
+
+
+def _still(path: Path, mine: os.stat_result) -> bool:
+    """Whether the lock file at ``path`` is the one this writer made, and not that of a writer that took over. Between this look and
+    the unlink a take-over still fits in, but only of a lock that is stale at that very moment. On Windows the file number may
+    be 0 or used again (FAT), so there the file must also name this process; in doubt the lock stays, until its age frees it."""
+    try:
+        return os.path.samestat(os.stat(path), mine) and (os.name != "nt" or path.read_bytes().strip() == _text().strip())
+    except OSError:
+        return False
+
+
+def _renew(path: Path, mine: os.stat_result, every: float, done: threading.Event) -> None:
     while not done.wait(every):
         with contextlib.suppress(OSError):
-            os.utime(path)
+            if _still(path, mine):
+                os.utime(path)
 
 
 def _create(path: Path) -> int:

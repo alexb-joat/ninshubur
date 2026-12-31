@@ -142,7 +142,7 @@ def test_lever_plan_and_parse():
                                       "https://api.lever.co/v0/postings/acme?mode=json&skip=200&limit=200"]
     assert [p.key for p in plans] == ["lever:acme:0", "lever:acme:200"] and plans[0].max_bytes == 8_000_000
     res = a.parse(src, fetched(plans[0], load_sample("lever/postings.json")), NOW)
-    assert res.notes == []
+    assert res.notes == [res.left_out] and "1 job left out" in res.left_out
     # the posting with a path-like id is dropped at projection
     assert [i.title for i in res.items] == ["Sales Development Representative", "Head of Growth", "Senior Backend Engineer", "Data Analyst"]
     assert res.projection.dropped_rows == 1
@@ -208,7 +208,7 @@ def test_hn_comments_classified_and_taint_scanned():
     assert by["dev_b"].kind == "social" and by["dev_b"].attrs["classification"] == "SEEKING_WORK"
     assert by["spammer"].taint_severity == "high" and "prompt_injection" in by["spammer"].taint_codes
     assert by["ops_c"].taint_severity == "medium" and "shell_fragment" in by["ops_c"].taint_codes
-    assert by["x"].attrs["classification"] == "OTHER"
+    assert by["x"].attrs["classification"] == "UNCLEAR"  # small talk: dropped with a count at the storage gate
     assert all(i.tier == 3 for i in res.items)
     assert all(i.url.startswith("https://news.ycombinator.com/item?id=") for i in res.items)
 
@@ -240,7 +240,7 @@ def test_not_json_is_a_structure_finding():
 
 EVENT_HOSTS = ("pycon.example.com", "summit.example.org")  # the hosts an admitted Tier 1 dataset lists, as the scheduler hands them over
 PLAN_PARAMS = {"host": "status.claude.com", "boards": ["acme"], "provider": "anthropic", "year": 2026, "topics": ["general"],
-               "feeds": ["https://blog.example.com/feed.xml"]}
+               "feeds": ["https://blog.example.com/feed.xml"], "ingredients": ["examplamine"]}
 
 
 # Adapters whose hosts come from the source's reviewed trust block (careers sites) need that block to plan anything:
@@ -298,8 +298,8 @@ def test_hn_who_is_hiring_threads_and_comments():
     assert by["nimbus_hr"].kind == "hiring" and "growth" in by["nimbus_hr"].attrs["roles"]
     assert by["quietlabs"].kind == "social" and by["quietlabs"].attrs["classification"] == "OTHER"  # engineer role: no signal
     assert by["spammer"].taint_severity == "high" and "prompt_injection" in by["spammer"].taint_codes
-    assert by["ops_d"].kind == "hiring" and by["ops_d"].taint_severity == "medium"
-    assert by["x"].kind == "social"
+    assert by["ops_d"].attrs["classification"] == "UNCLEAR" and by["ops_d"].taint_severity == "medium"  # no word of a company's ad
+    assert by["x"].attrs["classification"] == "UNCLEAR"
     assert not any("@" in (i.attrs.get("company") or "") for i in res.items)  # no emails extracted
 
 
@@ -350,6 +350,11 @@ def test_hn_role_terms_param():
     ("Lead Bank | Software Engineer", "Lead Bank"),
     ("The Sales Developers | SDR", "The Sales Developers"),
     ("*Acme* | SDR", "Acme"),
+    ("Acme Inc. | SDR | Remote", "Acme Inc."),
+    ("Borealis Co. | SDR", "Borealis Co."),
+    ("Cobalt Labs Ltd. | SDR", "Cobalt Labs Ltd."),
+    ("Delta Corp. | SDR", "Delta Corp."),
+    ("We build tools for Mexico. | SDR", None),
 ])
 def test_company_of_never_gives_a_role_or_a_notice(post, company):
     from ninshubur.adapters.hn import company_of

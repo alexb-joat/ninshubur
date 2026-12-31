@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -21,7 +22,9 @@ from ninshubur.config import load_config
 from ninshubur.db import connect, rows
 from ninshubur.explorer import handoff
 from ninshubur.explorer.handoff import Writer, check_line, out_dir, read_inbox
+from ninshubur.export import stored_day
 from ninshubur.logs import JsonlLog, read_jsonl
+from ninshubur.schemas import parse_when
 from tests.conftest import NOW, write_config
 
 REPO = Path(__file__).parents[1]
@@ -808,3 +811,93 @@ def test_a_version_1_line_with_the_order_keys_is_still_refused_as_before(env):
     _, read, _ = env
     line = json.dumps({**rec(), "v": 1, "id": "x", "found_at": NOW, "order": "courses-ml", "fields": {}}).encode()
     assert check_line(line) == (None, "wrong_keys")
+
+
+@pytest.mark.parametrize("start,end", [("2027-05-04T00:00:00+02:00", "2027-05-06T00:00:00+02:00"),
+                                       ("2027-05-04T19:00:00-07:00", "2027-05-06T23:00:00-07:00"),
+                                       ("2027-05-04T23:30:00+00:00", "2027-05-06"),
+                                       ("Tue, 4 May 2027 00:30:00 +0200", "May 6, 2027")])
+def test_an_events_day_is_the_one_the_page_wrote(start, end):
+    """The day is shown in UTC or in the person's zone: neither may move it to the day before or after."""
+    item = handoff._item(rec(id="x", found_at=NOW, start=start, end=end), (), NOW)
+    [d] = item.dates
+    for zone in ("America/Los_Angeles", "UTC", "Pacific/Auckland", "Pacific/Kiritimati"):
+        assert stored_day(d.at, ZoneInfo(zone)) == "2027-05-04"
+        assert stored_day(d.end, ZoneInfo(zone)) == "2027-05-06"
+
+
+def test_a_jobs_posted_time_stays_the_moment():
+    item = handoff._item(rec(id="x", type="hiring", found_at=NOW, start="2026-05-04T19:00:00-07:00"), (), NOW)
+    assert item.published_at == item.dates[0].at == parse_when("2026-05-05T02:00:00Z")
+
+
+def test_two_showings_on_one_day_are_two_and_the_same_one_from_another_page_is_one(env):
+    writer, read, conn = env
+    writer.write([rec(start="2027-05-04T14:00:00+02:00")])
+    writer.write([rec(start="2027-05-04T19:00:00+02:00")])
+    writer.write([rec(start="2027-05-04T17:00:00Z", page="https://one.example/other")])  # 19:00+02:00 again
+    writer.write([rec(start="2027-05-04", page="https://one.example/third")])
+    rep = read()
+    assert len(items(conn)) == 2 and rep.copies == 2
+
+
+@pytest.mark.parametrize("first, second, stored", [
+    ("2027-05-04T19:00:00+02:00", "2027-05-04T19:00:00", 1),  # one page names the zone, the other does not
+    ("2027-05-04T19:00:00", "2027-05-04T19:00:00-07:00", 1),
+    ("2027-05-04T17:00:00Z", "2027-05-04T17:00", 1),
+    ("2027-05-04T19:00:00+02:00", "2027-05-04T20:00:00", 2),  # another clock time
+    ("2027-05-04T19:00:00+02:00", "2027-05-04T19:00:00-07:00", 2),  # both name a zone: two moments
+    ("2027-05-04", "2027-05-04T19:00:00", 2),  # a time after a day alone is kept: it may be one of several showings
+    ("2027-05-04T19:00:00", "2027-05-04", 1),
+])
+def test_a_showing_written_with_and_without_a_zone_is_stored_once(env, first, second, stored):
+    writer, read, conn = env
+    writer.write([rec(start=first)])
+    writer.write([rec(start=second, page="https://one.example/other")])
+    rep = read()
+    assert (len(items(conn)), rep.copies) == (stored, 2 - stored)
+
+
+def test_two_showings_after_a_day_alone_are_both_kept(env):
+    writer, read, conn = env
+    for i, start in enumerate(("2027-05-04", "2027-05-04T14:00", "2027-05-04T19:00")):
+        writer.write([rec(start=start, page=f"https://one.example/{i}")])
+    rep = read()
+    assert (len(items(conn)), rep.copies) == (3, 0)
+
+
+ZONES = ("Pacific/Pago_Pago", "America/New_York", "UTC", "Europe/Berlin", "Pacific/Auckland", "Pacific/Chatham", "Pacific/Kiritimati")
+
+
+@pytest.mark.parametrize("start, end, first, last", [
+    # ends after midnight
+    ("2027-05-04T22:00:00+02:00", "2027-05-05T02:00:00+02:00", "2027-05-04", "2027-05-05"),
+    ("2027-12-31T23:30:00-11:00", "2028-01-01T03:00:00-11:00", "2027-12-31", "2028-01-01"),
+    # the day the clocks change, Berlin (28 March, 31 October) and New York (14 March, 7 November)
+    ("2027-03-28T01:30:00+01:00", "2027-03-28T03:30:00+02:00", "2027-03-28", "2027-03-28"),
+    ("2027-10-31T00:00:00+02:00", "2027-10-31T23:59:00+01:00", "2027-10-31", "2027-10-31"),
+    ("2027-03-14T00:00:00-05:00", "2027-03-14T23:59:00-04:00", "2027-03-14", "2027-03-14"),
+    ("2027-11-07T01:30:00-04:00", "2027-11-07T23:30:00-05:00", "2027-11-07", "2027-11-07"),
+    ("2027-05-04T19:00:00+14:00", "2027-05-04T23:00:00+12:45", "2027-05-04", "2027-05-04"),
+    # the end of a day is written as 24:00, and belongs to the day in front of it
+    ("2027-05-04T24:00:00", "2027-05-04T24:00:00+02:00", "2027-05-04", "2027-05-04"),
+    ("2027-05-04 24:00", "20270504T2400", "2027-05-04", "2027-05-04"),
+    # a day of the month that is 24 is not an hour
+    ("Mon, 24 May 2027 19:00 +0000", "May 24, 2027", "2027-05-24", "2027-05-24"),
+])
+def test_an_events_day_holds_in_far_zones_on_clock_change_days_and_after_midnight(start, end, first, last):
+    item = handoff._item(rec(id="x", found_at=NOW, start=start, end=end), (), NOW)
+    [d] = item.dates
+    for zone in ZONES:
+        assert (stored_day(d.at, ZoneInfo(zone)), stored_day(d.end, ZoneInfo(zone))) == (first, last), zone
+
+
+@pytest.mark.parametrize("start", ["4 May 99 19:00", "Tue, 04 May 71 19:00 +0000"])
+def test_a_two_digit_year_that_would_put_an_event_in_the_last_century_gives_no_day(start):
+    assert handoff._item(rec(id="x", found_at=NOW, start=start), (), NOW).dates == []
+
+
+def test_a_past_year_written_in_full_and_a_near_two_digit_year_are_read():
+    for start, day in (("4 May 1999 19:00", "1999-05-04"), ("04 May 27 19:00 +0000", "2027-05-04")):
+        [d] = handoff._item(rec(id="x", found_at=NOW, start=start), (), NOW).dates
+        assert stored_day(d.at, ZoneInfo("Pacific/Kiritimati")) == day

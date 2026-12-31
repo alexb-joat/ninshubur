@@ -20,7 +20,7 @@ Limits (``docs/guardrails.md``, G59):
 * nothing else is written: the explorer's database is opened read-only (an in-memory one stands in when there is none), robots.txt
   answers stay in memory, no frontier row, candidate, site count or ladder step is made, and the body is never written. What
   every fetch also does stays: the booking of its start in the shared clock (``explorer/pace.db``) and, for a refusal, the
-  fetcher's line in ``explorer/logs/policy.jsonl``;
+  fetcher's line in ``explorer/logs/policy.jsonl``, and the line for its robots.txt read in ``explorer/logs/requests.jsonl``;
 * nothing is followed: a redirect, even to the same host or its www twin, is reported and not asked for (each try asks the one
   host it names, so the 10-minute limit can't be passed by a redirect);
 * a request that would reach a denied address is refused and *not* counted toward the tripwire (that counts the explorer's own
@@ -41,6 +41,7 @@ import sys
 import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+from typing import Any
 from urllib.parse import urljoin
 
 from . import money
@@ -59,7 +60,7 @@ PATH_PART = re.compile(r"^[A-Za-z_@][A-Za-z0-9_@-]{0,59}$")   # ``orders.PATH_PA
 NOT_LISTED = frozenset({"@type", "@context", "@graph"})
 # Properties schema.org gives for a person in a role: their plain texts are not listed, as an order reads no person fields, and an object
 # inside one is entered only when the page gives it a type (an organization that organizes; a Person is never entered).
-PERSONAL = frozenset({"actor", "alumni", "attendee", "author", "composer", "contributor", "creator", "director", "editor", "employee",
+PERSONAL = frozenset({"actor", "alumni", "attendee", "author", "composer", "contributor", "creator", "designer", "director", "editor", "employee",
                       "founder", "illustrator", "instructor", "member", "organizer", "performer", "reviewedBy", "translator"})
 # Parts of a person's name and contact details, on whatever object a page puts them: never listed or entered.
 NAME_PARTS = ("givenname", "familyname", "additionalname", "middlename", "firstname", "lastname", "surname", "honorificprefix",
@@ -225,7 +226,8 @@ class PathRead:
 
 def _type_for(path: str, values: list[str], is_list: bool) -> str:
     """The field type that reads every value as the explorer reads it (``reach.orders``), or ``str``. A price is a ``float`` even when the
-    ones seen are whole."""
+    ones seen are whole. No number type is offered for a text with a comma: `4,625` is thousands on one page and 4.625 on another, so the
+    page's own text is kept, and a person who knows the page may choose ``int``."""
     from .explorer.extract import _URL_PROPS
     from .explorer.reach.orders import _NOT_TYPED, _dated, _typed
     last = path.split(".")[-1]
@@ -236,7 +238,7 @@ def _type_for(path: str, values: list[str], is_list: bool) -> str:
     if values and all(money.read(v)[0] for v in values):
         return "money"
     for kind in ("bool", "int", "float"):
-        if values and all(_typed(kind, v) is not _NOT_TYPED for v in values):
+        if values and all("," not in v and _typed(kind, v) is not _NOT_TYPED for v in values):
             return "float" if kind == "int" and last.lower().endswith("price") else kind
     if values and all(_dated("date", v) is not _NOT_TYPED for v in values):
         return "datetime" if all(":" in v and _dated("datetime", v) == v for v in values) else "date"
@@ -485,7 +487,7 @@ def _field_reads(order, rec: dict) -> RecordRead:
     typed, why = read_fields(order, {k: v for k, v in rec.items() if v != ""})
     reads, keep = [], True
     for name, spec in order.fields.items():
-        v = rec.get(name)
+        v = rec.get(name) or typed.get(name, rec.get(name))   # a date's words come to a field the page gave nothing for
         blank = v is None or (isinstance(v, str) and not v.strip())
         req = bool(spec.get("required"))
         if v == "":
@@ -500,9 +502,33 @@ def _field_reads(order, rec: dict) -> RecordRead:
     return RecordRead(reads, keep)
 
 
+def _cell(kind: str, v: Any) -> Any:
+    """A value read from a page as the order's table would show it: a day or a time is stored as a moment and written back (``results._moment``)."""
+    from .results import _moment
+    from .schemas import parse_when, written_day, written_zone
+    if kind not in ("date", "datetime"):
+        return v
+    at = parse_when((written_day(v) if kind == "date" else None) or v)
+    return v if at is None else _moment(at, written_zone(v) if kind == "datetime" else 0)
+
+
+def _judged(order, records: list[RecordRead], now: float) -> list[str]:
+    """What the order's conditions say of each record of the page: left out of the table, or in it and marked."""
+    from . import orderkeep
+    out, today = [], orderkeep.Today.at(now)
+    for n, rec in enumerate(records, 1):
+        got = orderkeep.answers(order.keep, {f.name: _cell(f.type, f.value) for f in rec.fields if not f.left_out}, order.fields, today)
+        if by := [orderkeep.named(a) for a in got if a["answer"] == "no"]:
+            out.append(f"record {n} would be left out of the order's table by its conditions: {', '.join(by)}")
+        elif unsure := [f"{orderkeep.named(a)}: {a['why']}" for a in got if a["answer"] == "unclear"]:
+            out.append(f"record {n} would stay in the order's table, marked unclear: {'; '.join(unsure)}")
+    return out
+
+
 async def try_page(home: Path, policy, cfg, order, url: str, *, now=time.time, transport=None, resolve=None, sleep=asyncio.sleep,
                    sandbox=None) -> TryResult:
     """One try. Never raises for a page's sake: a refusal, a failed fetch and a page that could not be read are each a result."""
+    from . import orderwords
     from .adapters.base import AdapterSpec, FetchPlan
     from .explorer.cycle import OrderRead, _parse
     from .explorer.extract import _bare
@@ -609,6 +635,12 @@ async def try_page(home: Path, policy, cfg, order, url: str, *, now=time.time, t
             res.notes.append(f"what else this page gives could not be listed ({e.code})")
     res.record_count = len(page.mapped)
     res.records = [_field_reads(order, r) for r in page.mapped[:MAX_SHOWN]]
+    if order.leave_out:
+        for n, rec in enumerate(res.records, 1):
+            if by := orderwords.found(order.leave_out, {f.name: f.value for f in rec.fields if not f.left_out}):
+                res.notes.append(f"record {n} would be left out of the order's table: {', '.join(map(orderwords.named, by))}")
+    if order.keep:
+        res.notes += _judged(order, res.records, now())
     if not page.mapped:
         res.records = [_field_reads(order, {})] if page.taint != "high" else []
     return res
@@ -711,8 +743,13 @@ def cmd_results(args, app) -> int:
     return results.cmd_order_results(args, app)
 
 
+def cmd_changes(args, app) -> int:
+    from . import orderchanges
+    return orderchanges.cmd_order_changes(args, app)
+
+
 def add_verbs(osub) -> None:
-    """``order try`` and ``order results`` beside the other order verbs (``ordercli.add_commands`` returns ``osub``).
+    """``order try``, ``order results`` and ``order changes`` beside the other order verbs (``ordercli.add_commands`` returns ``osub``).
     Neither opens ninshubur.db for writing."""
     t = osub.add_parser("try", help="show what an order reads from one page (one page per host per 10 minutes; nothing stored)",
                         description="Fetches one page in memory through the explorer's fetcher (robots.txt, pinned public "
@@ -725,7 +762,13 @@ def add_verbs(osub) -> None:
     t.set_defaults(fn=cmd_try, main_db=False)
     r = osub.add_parser("results", help="what an order found: one row per record (--csv or --json for export)")
     r.add_argument("id", help="an order id")
+    r.add_argument("--left-out", action="store_true", help="only the rows that the order's leave_out words keep out of the table, with the words")
     fmt = r.add_mutually_exclusive_group()
     fmt.add_argument("--csv", action="store_true", help="CSV, through the export formula guard")
     fmt.add_argument("--json", action="store_true", help="the rows as one JSON document")
     r.set_defaults(fn=cmd_results, main_db=False)
+    c = osub.add_parser("changes", help="what changed in an order's records: was X, now Y, with the link and both dates")
+    c.add_argument("id", help="an order id")
+    c.add_argument("--since", type=float, metavar="DAYS", help="only changes seen in the last DAYS days")
+    c.add_argument("--json", action="store_true", help="the report as one JSON document")
+    c.set_defaults(fn=cmd_changes, main_db=False)

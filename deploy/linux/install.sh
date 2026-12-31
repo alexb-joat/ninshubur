@@ -15,7 +15,7 @@ usage="usage: $0 [--remove]   (no argument installs and starts the daemon)"
 case "${1:-}" in
   --remove)
     systemctl --user disable --now ninshubur.service 2>/dev/null || true
-    rm -f "$UNIT"
+    rm -f "$UNIT" "$HOME_DIR/logs/daemon.json" "$HOME_DIR"/logs/daemon.*.stop  # without its last sign `ninshubur health` does not miss the daemon
     systemctl --user daemon-reload
     echo "removed $UNIT"
     exit 0 ;;

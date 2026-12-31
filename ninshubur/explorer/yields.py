@@ -7,7 +7,8 @@ once, the first time its key (site, type, name, start, url: ``handoff.record_id`
 explorer's own database (``explorer_records``), which outlives the 14 handoff files; the first open fills it from those files.
 
 An event that had already ended when it was found (a site's page about its 2018 edition) is a category of its own, ``over``: it
-is kept and handed to main like the others, but it is not a new record, so it earns its site no further reading."""
+is kept here, but it is not a new record, so it earns its site no further reading. The cycle hands no lapsed record to main
+(``looks.lapsed``); a closed job or a cancelled event counts as ``over`` too."""
 from __future__ import annotations
 
 import hashlib
@@ -26,10 +27,11 @@ from .handoff import FILE_NAME, MAX_FILE, MAX_TIME, out_dir
 DAY = 86400
 # ``handed``: the record was handed to main. One seen before its site was in trial is known but not handed yet.
 # ``over``: an event that had ended before ``found_at`` (``is_over``).
+BY_SITE = "CREATE INDEX IF NOT EXISTS explorer_records_site ON explorer_records(site)"  # for ``Frontier.choose_links``
 SCHEMA = ["""CREATE TABLE IF NOT EXISTS explorer_records (
     id TEXT PRIMARY KEY, site TEXT NOT NULL, page TEXT NOT NULL, found_at REAL NOT NULL, handed INTEGER NOT NULL DEFAULT 0,
     over INTEGER NOT NULL DEFAULT 0)""",
-          "CREATE INDEX IF NOT EXISTS explorer_records_page ON explorer_records(page)"]
+          "CREATE INDEX IF NOT EXISTS explorer_records_page ON explorer_records(page)", BY_SITE]
 
 
 @dataclass(frozen=True)
@@ -86,6 +88,7 @@ def ensure(conn: sqlite3.Connection, home: Path) -> None:
     if _has_table(conn):
         if not _has_over(conn):
             _add_over(conn, home)
+        conn.execute(BY_SITE)  # a table from before 25 Dec 2026 has none
         return
     seen = from_files(home)
     conn.execute("BEGIN IMMEDIATE")

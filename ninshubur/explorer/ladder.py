@@ -14,15 +14,17 @@
 - **admitted**: still the lowest trust (Tier 3, held, "found by explorer"); only Alex promotes a site to a real
   source. Back to trial when the site looks like it changed hands: its address moves to a network it was never seen
   on during the trial (IPv4 /16, IPv6 /32: wide, because CDNs rotate addresses), or a fetch of its own front page is
-  more than ``content_shift_bits`` simhash bits from the one it was admitted with (dormant for now: the frontier
-  reads no URL twice, so the front page isn't read again after the trial); and when it has had no clean page for
+  more than ``content_shift_bits`` simhash bits from the one it was admitted with (only for a front page that an
+  order reads again, ``much.look_again``); and when it has had no clean page for
   ``admitted_stale_days`` (trust decays without fresh clean fetches).
 
 What stops a site at any rung (the frontier's ``stop_site``; nothing of it is fetched again): high taint, an
-integrity finding (bad certificate, decompression bomb, oversize, invalid UTF-8), a page that broke the parser
+integrity finding (bad certificate, decompression bomb, invalid UTF-8), a page that broke the parser
 (timeout, memory, crash, nonsense output), and the frontier's own stops (soft-404, parked, near-duplicates, no
 yield). A URL that answers with another content type (a PDF, an image) stops nothing: its body is never read and it
-counts as a page without yield. A certificate-issuer change is not checked yet: the fetcher doesn't expose the peer certificate.
+counts as a page without yield, and so does a page over the size cap
+(``body_too_large``: a long page is not an attack; a body that expands far past its size is, a ``decompression_bomb``).
+A certificate-issuer change is not checked yet: the fetcher doesn't expose the peer certificate.
 """
 from __future__ import annotations
 
@@ -37,8 +39,9 @@ from .frontier import Frontier
 
 STAGES = ("candidate", "probed", "trial", "admitted")
 # Not content_type_mismatch: a link to a PDF, an image or a feed is an ordinary thing on a site. The fetcher reads no
-# byte of such a body, the URL counts as a page without yield, and the frontier's no-yield rule bounds the waste.
-INTEGRITY = frozenset({"cert_error", "decompression_bomb", "body_too_large", "invalid_utf8"})
+# byte of such a body, the URL counts as a page without yield, and the frontier's no-yield rule bounds the waste. Not
+# body_too_large either: only the page is refused, and the same rule bounds what a site full of them can cost.
+INTEGRITY = frozenset({"cert_error", "decompression_bomb", "invalid_utf8"})
 PARSER_STOPS = frozenset({"parser_timeout", "parser_memory", "parser_killed", "parser_crashed", "parser_output_too_large",
                           "parser_output_invalid"})
 DAY = 86400.0
@@ -117,11 +120,12 @@ class Ladder:
 
     def after_fetch(self, site: str, url: str, *, code: str, clean: bool, taint: str | None,
                     taint_codes: tuple[str, ...] = (), fingerprint: int | None = None,
-                    addrs: tuple[str, ...] = ()) -> Step:
+                    addrs: tuple[str, ...] = (), again: bool = False) -> Step:
         """Move ``site`` on the ladder after a fetch of ``url``. ``code`` is the gate's (or the parser's) outcome,
         ``clean`` whether the page counts as a clean fetch, ``taint_codes`` the detectors that gave ``taint`` its
         severity (a lesser finding on the same page is not what stops a site),
-        ``fingerprint`` the page's simhash when it was read."""
+        ``fingerprint`` the page's simhash when it was read. ``again``: a second read of a page, which can stop a site or put it back
+        on trial like any read, and never counts toward admitting it."""
         s = self.site(site)
         stage = s.get("stage", "candidate")
         # Asked first, also of a site the frontier stopped on this very page (no yield, say): the graver reason is
@@ -149,6 +153,10 @@ class Ladder:
                           last_clean=now if clean else s.get("last_clean"), nets=json.dumps(sorted(set(nets) | set(seen))))
                 return Step(site, stage, "trial", f"re-trial: {why}")
         if not clean:
+            return Step(site, stage, stage)
+        if again:
+            with self.conn:
+                self.conn.execute("UPDATE explorer_sites SET last_clean=? WHERE site=?", (now, site))
             return Step(site, stage, stage)
         n = int(s.get("clean_fetches") or 0) + 1
         fp = s.get("fingerprint")

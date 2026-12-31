@@ -21,7 +21,7 @@ from ninshubur.explorer.sandbox import SandboxError, check_output, read_page
 from ninshubur.logs import JsonlLog
 
 # Today's numbers, written out: changing a cap is a deliberate change that shows here in the diff.
-PINNED = {"name": 200, "url": 2048, "start": 40, "end": 40, "place": 160, "org": 160, "published": 40}
+PINNED = {"name": 200, "url": 2048, "start": 40, "end": 40, "place": 160, "org": 160, "published": 40, "status": 12}
 SITE = "one.example"
 PAGE = f"https://{SITE}/"
 
@@ -76,7 +76,7 @@ def test_record_caps_the_longest_record_the_explorer_makes_reaches_main_whole(tm
     body = f"<html><head><script type='application/ld+json'>{json.dumps(event)}</script></head></html>".encode()
     page = read_page(check_output(json.dumps(extract(body, PAGE, "text/html")).encode(), 2_000_000))
     (rec,) = page.records
-    assert {k: len(rec[k]) for k in PINNED if k != "published"} == {k: v for k, v in PINNED.items() if k != "published"}
+    assert {k: len(rec[k]) for k in PINNED if k not in caps.OPTIONAL_KEYS} == {k: v for k, v in PINNED.items() if k not in caps.OPTIONAL_KEYS}
     assert "published" not in rec  # an overlong text is no date (tests/test_explorer_published.py)
 
     writer = Writer(tmp_path, JsonlLog(tmp_path / "explorer.jsonl"), now=lambda: 1_800_000_000)
@@ -84,12 +84,13 @@ def test_record_caps_the_longest_record_the_explorer_makes_reaches_main_whole(tm
     assert (writer.written, writer.refused) == (1, 0)
     (line,) = next(out_dir(tmp_path).iterdir()).read_bytes().splitlines()
     r, why = check_line(line)
-    assert why == "" and {k: len(r[k]) for k in PINNED if k != "published"} == {k: v for k, v in PINNED.items() if k != "published"}
+    assert why == "" and {k: len(r[k]) for k in PINNED if k not in caps.OPTIONAL_KEYS} == {k: v for k, v in PINNED.items() if k not in caps.OPTIONAL_KEYS}
 
 
 # -- the caps table is safe to load inside the sandbox ------------------------------------------------------------------
 REPO = Path(__file__).parents[1]
-SANDBOX_OWN = {"ninshubur.parse.htmltree", "ninshubur.explorer.caps"}
+SANDBOX_OWN = {"ninshubur.parse.htmltree", "ninshubur.explorer.caps", "ninshubur.explorer.shown", "ninshubur.explorer.days",
+               "ninshubur.explorer.parts", "ninshubur.explorer.people", "ninshubur.explorer.values", "ninshubur.lazyre", "ninshubur.money", "ninshubur.redact"}
 
 
 def foreign_imports(source: str, package: str = "ninshubur.explorer") -> list[str]:
@@ -107,8 +108,11 @@ def foreign_imports(source: str, package: str = "ninshubur.explorer") -> list[st
     return out
 
 
-def test_record_caps_extract_imports_only_the_stdlib_the_html_parser_and_the_caps_table():
-    assert foreign_imports((REPO / "ninshubur/explorer/extract.py").read_text()) == []
+def test_record_caps_extract_imports_only_the_stdlib_the_html_parser_the_caps_table_and_the_labels():
+    # all run inside the sandbox
+    for name in ("explorer.extract", "explorer.shown", "explorer.days", "explorer.parts", "explorer.people", "explorer.values", "money", "redact"):
+        source = (REPO / f"ninshubur/{name.replace('.', '/')}.py").read_text(encoding="utf-8")
+        assert foreign_imports(source, f"ninshubur.{name}".rpartition(".")[0]) == [], name
     assert foreign_imports("from .handoff import CAPS\n") == ["ninshubur.explorer.handoff"]  # what the check is for
     assert foreign_imports("from .. import schemas\nimport yaml\n") == ["ninshubur", "yaml"]
     caps_tree = ast.parse((REPO / "ninshubur/explorer/caps.py").read_text())
@@ -119,5 +123,7 @@ def test_record_caps_a_fresh_interpreter_loads_nothing_else_of_ninshubur_for_ext
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import ninshubur.explorer.extract; "
             "print(' '.join(sorted(m for m in sys.modules if m.startswith('ninshubur') or m in ('yaml', 'sqlite3'))))")
     out = subprocess.run([sys.executable, "-I", "-c", code, str(REPO)], capture_output=True, text=True, check=True, timeout=60).stdout
-    assert out.split() == ["ninshubur", "ninshubur.explorer", "ninshubur.explorer.caps", "ninshubur.explorer.extract",
-                           "ninshubur.parse", "ninshubur.parse.htmltree"]
+    assert out.split() == ["ninshubur", "ninshubur.explorer", "ninshubur.explorer.caps", "ninshubur.explorer.days",
+                           "ninshubur.explorer.extract", "ninshubur.explorer.parts", "ninshubur.explorer.people", "ninshubur.explorer.shown",
+                           "ninshubur.explorer.values",
+                           "ninshubur.lazyre", "ninshubur.money", "ninshubur.parse", "ninshubur.parse.htmltree", "ninshubur.redact"]

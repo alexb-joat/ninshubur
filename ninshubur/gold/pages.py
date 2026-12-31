@@ -29,6 +29,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -156,7 +157,7 @@ def read_pairs(path: Path) -> list[dict]:
     if not Path(path).exists():
         return []
     out = []
-    for i, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+    for i, line in enumerate(Path(path).read_text(encoding="utf-8").split("\n"), 1):  # not splitlines(): a value may hold U+2028
         if not line.strip():
             continue
         try:
@@ -341,7 +342,7 @@ def _pairs_of(run: Path) -> tuple[list[dict | str], list[int]] | None:
         return None
     lines: list[dict | str] = []
     bad: list[int] = []
-    for i, line in enumerate(text.splitlines(), 1):
+    for i, line in enumerate(text.split("\n"), 1):
         if not line.strip():
             continue
         try:
@@ -414,13 +415,15 @@ def shows_forgotten_name(forgotten, body: bytes) -> bool:
 def slug_re(names: list[str]) -> re.Pattern[str] | None:
     """A name as an address or a value writes it: its words in order, joined by anything that is not a letter or digit, or
     by nothing ("Quillfeather Works" matches quillfeather-works, quillfeather_works and QuillfeatherWorks, not
-    quillfeatherworkshop). Names shorter than 3 characters are left out, as ``erase._name_re`` leaves them out. Used to
+    quillfeatherworkshop). Names shorter than 3 characters are left out, as ``erase._Written`` leaves them out. Used to
     list your own files that show a name (``erase.exported_mentions``); gold itself is searched by ``erase.Names``."""
     alts = set()
     for n in names:
-        words = re.findall(r"[^\W_]+", str(n).strip())
+        # words are cut with each accent on its letter; a separate accent mark would cut "Renée" in two and match "Rene e"
+        words = re.findall(r"[^\W_]+", unicodedata.normalize("NFC", str(n)).strip())
         if len(str(n).strip()) >= 3 and words:
-            alts.add(r"[\W_]*".join(re.escape(w) for w in words))
+            for form in ("NFC", "NFD"):
+                alts.add(r"[\W_]*".join(re.escape(unicodedata.normalize(form, w)) for w in words))
     if not alts:
         return None
     return re.compile(r"(?<![^\W_])(?:" + "|".join(sorted(alts, key=len, reverse=True)) + r")(?![^\W_])", re.I)

@@ -243,7 +243,7 @@ def test_a_page_that_only_repeats_a_known_record_gets_no_extra_hop(home, policy)
     assert (line.records, line.links_offered) == (1, 0)
 
 
-def test_a_site_with_only_past_editions_hands_them_off_but_stops_for_no_yield(home, policy):
+def test_a_site_with_only_past_editions_hands_none_off_and_stops_for_no_yield(home, policy):
     pages = {f"/p{i}x": html("Tide Conf", extra=over_ld(f"Tide Conf {1990 + i}", f"{1990 + i}-05-01")) for i in range(16)}
     e, got = Env(home, policy, {("conf.example", "*"): site(pages)}, trial_pages_per_day=99, pages_per_site_day=99,
                  pages_per_shape=99, no_yield_pages=12), []
@@ -253,7 +253,7 @@ def test_a_site_with_only_past_editions_hands_them_off_but_stops_for_no_yield(ho
         e.cycle(on_records=got.extend)
     s = e.ladder.site("conf.example")
     assert (s["pages_total"], s["status_reason"]) == (12, "no_yield: nothing new in 12 pages")
-    assert len({r["name"] for r in got}) == len(got) == 11  # main still gets them; the page that stops a site hands nothing on
+    assert got == []  # an event that has ended is not handed off (tests/test_explorer_lapsed.py)
 
 
 def test_a_page_with_a_past_event_and_a_job_posted_long_ago_still_counts_the_job_as_new(home, policy):
@@ -279,3 +279,22 @@ def test_past_events_do_not_move_a_site_its_links_or_its_hop_limit_forward(home,
         e.clock.t += 1
         assert e.fr.offer(u).queued
     assert [r["site"] for r in e.fr.next_batch(10)] == ["new.example", "conf.example"]  # read before, and brought nothing new
+
+
+@pytest.mark.parametrize("before", [False, True])  # True: a table made before it had an index on the site
+def test_choosing_links_reads_the_records_of_the_page_s_own_site_only(home, policy, before):
+    f = Frontier(connect(home), policy, home, now=Clock(NOW))
+    for u in ("https://conf.example/talks/1", "https://reef.example/menu/1"):
+        read(f, u, useful=True)
+        yields.remember(f.conn, u.split("/")[2], u, [u], NOW)
+    if before:
+        f.conn.execute("DROP INDEX explorer_records_site")
+        f = Frontier(f.conn, policy, home, now=Clock(NOW))
+    asked: list[str] = []
+    f.conn.set_trace_callback(asked.append)
+    links = [f"https://conf.example/{x}" for x in ("menu/2", "talks/2")]
+    assert f.choose_links(links, "conf.example", depth=1, n=2) == links[::-1]  # the other site's /menu/ page says nothing here
+    f.conn.set_trace_callback(None)
+    [sql] = [s for s in asked if "DISTINCT f.shape" in s]
+    plan = [r["detail"] for r in f.conn.execute(f"EXPLAIN QUERY PLAN {sql}")]
+    assert not [step for step in plan if step.startswith("SCAN")], plan

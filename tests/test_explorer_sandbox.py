@@ -4,9 +4,11 @@
 network, no secrets, bounded cost) are tested through the real sandbox and skipped where bwrap can't run."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import socket
+import time
 from pathlib import Path
 
 import pytest
@@ -190,6 +192,20 @@ def test_the_sandbox_cannot_read_home_or_reach_the_network_and_the_control_can(h
     assert r["inside"]["internet"] == "unreachable" and r["inside"]["loopback"] != "reached"
 
 
+FENCED = {"paths": {}, "loopback": "refused", "internet": "unreachable", "env": []}
+
+
+@pytest.mark.parametrize("found,fenced", [({}, True), ({"loopback": "reached"}, False), ({"internet": "reached"}, False),
+                                          ({"paths": {"/x": "readable"}}, False), ({"paths": {"/x": "interpreter only"}}, True),
+                                          ({"env": ["A_KEY"]}, False)])
+def test_each_hole_alone_makes_the_self_test_say_not_fenced(monkeypatch, quick_listener, found, fenced):
+    """What the probe found inside is invented; the listener and the control are real. A reached listener on 127.0.0.1 did not
+    count until 30 Dec 2026: its condition stood in a comment."""
+    monkeypatch.setattr(Sandbox, "run", lambda self, code, *a, **k: json.dumps(FENCED | found).encode())
+    r = Sandbox().self_test([])
+    assert r["control_ok"] and r["fenced"] is fenced
+
+
 @needs_bwrap
 def test_no_secret_enters_the_sandbox(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-real")
@@ -237,6 +253,34 @@ def test_sandbox_py_starts_only_bwrap_and_the_check_probe_never_a_shell():
     for flag in ("--unshare-all", "--die-with-parent", "--new-session", "--clearenv"):
         assert flag in argv
     assert not any(a.startswith(str(Path.home())) for a in argv if a != str(sb.package)), argv
+
+
+@needs_bwrap
+def test_the_input_arrives_whole_whatever_its_size_and_a_parser_that_does_not_read_it_is_no_error():
+    sb = Sandbox()
+    for size in (0, 1, 65_536, 65_537, 3_000_000):  # none, some, a full pipe, one byte more, far more than a pipe holds
+        body = os.urandom(size)
+        assert sb.run("import sys, hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())", body).decode().strip() \
+            == hashlib.sha256(body).hexdigest(), size
+    assert sb.run("import sys; sys.stdin.close(); print(1)", b"x" * 3_000_000) == b"1\n"
+
+
+@needs_bwrap
+def test_the_time_limit_holds_while_the_parser_leaves_its_input_unread():
+    sb = Sandbox(SandboxLimits(timeout_s=1))
+    for code in ("import time; time.sleep(60)", "import sys, time; sys.stdin.buffer.read(1); time.sleep(60)"):
+        began, before = time.monotonic(), len(os.listdir("/proc/self/fd"))
+        with pytest.raises(SandboxError) as e:
+            sb.run(code, b"x" * 3_000_000)
+        assert e.value.code == "parser_timeout" and time.monotonic() - began < 5 and len(os.listdir("/proc/self/fd")) == before
+
+
+@needs_bwrap
+def test_without_a_process_descriptor_the_answer_is_the_same(monkeypatch):
+    def none(*a):
+        raise OSError("not here")
+    monkeypatch.setattr(os, "pidfd_open", none)
+    assert Sandbox().run("import sys; print(len(sys.stdin.buffer.read()))", b"x" * 200_000) == b"200000\n"
 
 
 def test_the_package_ban_on_eval_holds_in_the_new_modules():

@@ -73,6 +73,15 @@ def newest(rows: list[dict], cap: int) -> tuple[list[dict], int]:
     return [rows[i] for i in sorted(keep)], len(rows) - cap
 
 
+def apart(rows: list[dict]) -> list[dict]:
+    """A guid that one feed gives to entries with different links tells none of them apart: each gets its link added."""
+    links: dict[str, set[str]] = {}
+    for r in rows:
+        if r.get("id") and r.get("link"):
+            links.setdefault(r["id"], set()).add(r["link"])
+    return [{**r, "id": f"{r['id']} {r['link']}"} if r.get("link") and len(links.get(r.get("id"), ())) > 1 else r for r in rows]
+
+
 def whole_ids(rows: list[dict]) -> list[dict]:
     """The rows with every id in a form the schema keeps whole. An id is what tells two entries apart, and the text
     sanitiser strips ``<...>`` and cuts at the field's cap, which made different guids one record. Such an id gets a hash
@@ -139,15 +148,19 @@ class Feed:
 
     def parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult:
         feed_host = host_of(fetched.plan.url)
-        read = read_feed(fetched.body, fetched.plan.max_bytes)
+        read = read_feed(fetched.body, fetched.plan.max_bytes, fetched.final_url or fetched.plan.url)  # relative links: after redirects
         if read.findings:
             p = Projection()
             p.findings.extend(read.findings)
             return ParseResult(projection=p)
         schema = get_schema("feed_entry.v1")
-        rows, left_out = without_implausible_dates(read.rows, now)
+        rows, left_out = without_implausible_dates(apart(read.rows), now)
         rows, trimmed = newest(rows, int(schema["max_items"]))
-        proj = project(whole_ids(rows), schema, now, allowlisted_hosts=(feed_host,))
+        whole = whole_ids(rows)
+        cap = int(schema["fields"]["id"]["max"])
+        # The id an earlier version stored for one that is written another way now: it cut the text and left out ``<...>``
+        was = {sanitize_str(w["id"], cap): sanitize_str(r["id"], cap) for r, w in zip(rows, whole, strict=True) if w is not r}
+        proj = project(whole, schema, now, allowlisted_hosts=(feed_host,))
         # A title of markup or invisible characters only comes out empty: nothing to show. One with a high finding goes on,
         # so that it is recorded and dropped like every hostile entry.
         titled = [r for r in proj.rows if r["title"] or r["_severity"] == "high"]
@@ -173,10 +186,13 @@ class Feed:
             own = not WORLDWIDE_ID.match(row["id"])
             if own and several:
                 uid = item_uid(src.name, f"{fetched.plan.url}|{row['id']}")
+            old = was.get(row["id"])
             item = Item(
                 uid=uid, source=src.name, kind="news", title=row["title"], url=row["link"],
                 text=row.get("summary", ""), published_at=at, dates=[DateRef("posted", at)] if at else [],
-                attrs={"feed_host": feed_host, "updated_at": row.get("updated")} | ({"entry": plain} if own else {}), legal_basis=src.legal_basis,
+                attrs={"feed_host": feed_host, "updated_at": row.get("updated")} | ({"entry": plain} if own or old is not None else {}),
+                legal_basis=src.legal_basis,
+                was=None if old is None else item_uid(src.name, old),
             )
             apply_taint(item, row)
             res.items.append(item)

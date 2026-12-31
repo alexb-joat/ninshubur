@@ -52,6 +52,7 @@ explorer:
   max_body_bytes: 1000000
   daily_bytes: 50000000     # the explorer's own budget, apart from budgets.daily_bytes
   min_delay_s: 5.0          # between two requests to one host
+  sites_at_once: 1          # sites asked at the same time in one cycle, each at its own pace (docs/guardrails.md, below G44)
   near_duplicate_hamming: 3 # simhash bits apart that still count as "the same page" (64-bit, k=3: Manku et al., WWW 2007)
   near_duplicate_share: 0.6 # of the last 10 pages on a site; above it the site is stopped (generated mazes)
   no_yield_pages: 30        # pages in a row with no new record; then the site is stopped
@@ -117,10 +118,6 @@ person_data:
   allowed_fields: [name, handle, title, company, company_domain, office_city, country, tz, seniority, department]
   forbidden_fields: [home_address, street, postcode, personal_email, personal_phone, dob, photo]
   location_granularity: city
-  social:
-    skip_noindex: true
-    skip_undiscoverable: true
-    skip_no_unauthenticated_label: true
   llm:
     require_local: true
 

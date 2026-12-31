@@ -33,7 +33,7 @@ MAX_VALUE = 300
 BLOCK_TAGS = frozenset({"p", "div", "li", "ul", "ol", "tr", "td", "th", "table", "tbody", "thead", "dt", "dd", "dl", "h1", "h2",
                         "h3", "h4", "h5", "h6", "section", "article", "header", "footer", "main", "nav", "aside", "br", "hr",
                         "label", "form", "blockquote", "figure", "figcaption", "title", "body", "html", "option", "summary"})
-SKIP_TAGS = frozenset({"script", "style", "template", "iframe", "object", "embed", "svg", "noscript", "canvas", "head"})
+SKIP_TAGS = frozenset({"script", "style", "template", "iframe", "object", "svg", "noscript", "canvas", "head"})
 META_PREFIX = re.compile(r"^(?:citation|bepress_citation|dc|dcterms|og|article|prism|twitter|eprints)[._:-]")
 _WS = re.compile(r"\s+")
 

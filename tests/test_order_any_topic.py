@@ -261,7 +261,7 @@ LOOM_ROWS = [
     ("Tarn counterbalance", f"{CARROW}/floor/tarn", None, None, None, None, 110.0, None),
     ("Wren table loom", f"{CARROW}/small/wren", 310.0, "GBP", "UsedCondition", "2026-10-28", 40.0, None),   # its notes are over 200 characters
     ('Pike rigid heddle 24"', f"{CARROW}/small/pike", 95.0, "GBP", "NewCondition", "2026-11-02", 61.0, "Never warped."),
-    ("Inkle loom, beech", f"{CARROW}/small/inkle", 45.0, "GBP", None, None, None, None),   # "SlightlyScratched", "28/10/2026"
+    ("Inkle loom, beech", f"{CARROW}/small/inkle", 45.0, "GBP", None, "2026-10-28", None, None),   # "SlightlyScratched", "28/10/2026"
     ("Tapestry frame", f"{CARROW}/small/frame", 0.0, "GBP", "UsedCondition", None, 75.0, None),   # "last week"
     ("Bracken four-shaft", f"{YARD}/l/1", 540.0, "EUR", "UsedCondition", "2026-09-30", 100.0, None),
     ("Dobby loom, oak", f"{YARD}/l/2", None, "EUR", "UsedCondition", "2026-10-02", 130.0, None),   # "1.250,00 €"
@@ -328,9 +328,9 @@ SHEET_ROWS = [(name, f"sheets.ardley.example/sheet/{n}", n, *rest) for n, (name,
     ("Ardley, west sheet", "1921-04-11", None, TOWN, None, None, None),
     ("Ardley, east sheet", "1921-04-12", "1923-05-02", TOWN, "Quenby Press", None, None),
     ("Tolland", "1921-04-13", None, TOWN, None, None, None),
-    ("Carrow", None, None, TOWN, None, None, None),              # "14/04/1921"
+    ("Carrow", "1921-04-14", None, TOWN, None, None, None),      # "14/04/1921"
     ("Pelham Cross", "1921-04-15", None, TOWN, None, None, None),
-    ("Market Fenn", None, None, TOWN, None, None, None),         # "16.04.1921"
+    ("Market Fenn", "1921-04-16", None, TOWN, None, None, None), # "16.04.1921"
 ], 1)]
 
 
@@ -482,13 +482,14 @@ def test_the_trace_says_which_records_were_refused_and_which_fields_were_left_ou
 
 
 @needs_bwrap
-def test_a_try_says_a_date_it_cannot_read_and_a_text_over_its_size_are_left_out_and_keeps_the_record(machine):
+def test_a_try_says_a_value_it_cannot_read_and_a_text_over_its_size_are_left_out_and_keeps_the_record(machine):
     tried = machine.post("/api/order/try", {"order": LOOMS, "url": f"https://{CARROW}/small", "confirm": True})
     left = [{f["name"]: f["left_why"] for f in rec["fields"] if f["left_out"]} for rec in tried["records"]]
     assert left == [{"notes": "longer than this field takes (200 characters)"}, {},
-                    {"condition": "not one of this field's values", "listed": "not a full date (a day, a month by name or in ISO order, a year)"}]
+                    {"condition": "not one of this field's values"}]
     assert [r["handed_off"] for r in tried["records"]] == [True, True, True]
     assert [f["value"] for f in tried["records"][1]["fields"] if f["name"] == "listed"] == ["2026-11-02"]
+    assert [f["value"] for f in tried["records"][2]["fields"] if f["name"] == "listed"] == ["2026-10-28"]   # "28/10/2026"
 
 
 # -- a second rehearsal -----------------------------------------------------------------------------------------------------------
@@ -512,7 +513,7 @@ GRANT_ROWS = [
         ("Hall Roof Fund", "hall-roof", "8000 GBP", None, None, "2027-03-31", ["roof", "gutters"]),
         ("Bell & Frame Fund", "bell-frame", "4500 GBP", None, None, "2027-02-28", ["bells"]),
         ("Damp and Drains Grant", "damp", "3500 GBP", None, None, "2027-01-29", ["damp", "drains"]),
-        ("Hall Floor Grant", "floor", None, None, None, "2027-04-30", ["floors"]),   # "2,500" with GBP: G57 leaves it out
+        ("Hall Floor Grant", "floor", "2500 GBP", None, None, "2027-04-30", ["floors"]),   # "2,500" with GBP
         ("Accessible Hall Grant", "access", "12000 GBP", None, None, "2027-06-30", ["ramps", "doors"]),
         ("Window Repair Grant", "windows", None, "300 GBP", "1500 GBP", "2027-03-31", ["windows"]),
         ("Hall Heating Grant", "heating", "6000 GBP", None, None, None, ["heating"]),   # closes "Rolling"
@@ -561,10 +562,10 @@ DATASET_ROWS = [(name, f"{RIVERS}/dataset/{path}", measures, covers, updated, *m
     ("Birks spring", "birks-spring", ["flow"], "1931/1958", "2019-05-04", TYPED_IN, True),
     ("Ewe at the ford", "ewe-ford", ["level"], "1949/1972", "2019-05-04", TYPED_IN, True),             # a line break inside its description
     ("Ewe snowmelt survey", "ewe-snow", ["snow depth", "flow"], "1963/1964", "2019-06-11", TYPED_IN, True),   # the same
-    ("Drift Moss peat water", "drift-peat", ["acidity"], "1977/1981", "2019-06-11", TYPED_IN, None),   # free is "True", in quotes: G57
+    ("Drift Moss peat water", "drift-peat", ["acidity"], "1977/1981", "2019-06-11", TYPED_IN, True),   # free is "True", in quotes: G57
     ("Ridge rain gauges", "ridge-rain", ["rainfall"], "1922/1990", "2019-07-02", TYPED_IN, True),
     ("Col storm drain", "col-storm", ["flow"], "1998/2002", "2019-07-02", TYPED_IN, True),             # a line break too
-    ("Saddle ice dates", "saddle-ice", ["ice cover"], "1890/1939", "2019-07-02", TYPED_IN, None),      # free is "True"
+    ("Saddle ice dates", "saddle-ice", ["ice cover"], "1890/1939", "2019-07-02", TYPED_IN, True),      # free is "True"
     ("Heather well", "heather-well", ["level"], "1905/1947", "2016-03-08", TYPED_IN, True),
     ("Scree Tarn", "scree-tarn", ["level", "temperature"], "1952/1960", "2016-03-08", TYPED_IN, True),
     ("Last Ferry tide board", "last-ferry", ["tide"], "1888/1912", "2016-03-09", TYPED_IN, True),
@@ -628,7 +629,7 @@ def test_repair_grants_in_two_currencies_go_to_twenty_rows_their_sheet_and_their
     head, *body = csv_of(m, GRANTS)
     assert head[2:4] == ["pays", "pays_currency"] and len(body) == 22
     paid = {r[0]: tuple(r[2:4]) for r in body}
-    assert paid["Hall Wiring Grant"] == ("1800", "EUR") and paid["Stage Lights Grant"] == ("1250.50", "GBP") and paid["Hall Floor Grant"] == ("", "")
+    assert paid["Hall Wiring Grant"] == ("1800", "EUR") and paid["Stage Lights Grant"] == ("1250.50", "GBP") and paid["Hall Floor Grant"] == ("2500", "GBP")
     head, *rows = sheet_of(m, GRANTS, tmp_path)
     assert head[:5] == ["row", "look here", "name", "url", "pays"] and len(rows) == 20
     [roof] = [r for r in rows if r[2] == "Hall Roof Fund"]

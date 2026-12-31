@@ -6,12 +6,15 @@ from __future__ import annotations
 import argparse
 import asyncio
 import functools
+import sqlite3
 import sys
 import time
 from collections.abc import Callable
 
+from .. import clockwatch
 from ..db import one, rows
-from . import store
+from ..pace import pace_path, unreadable_remedy, waits_problem
+from . import looks, store
 
 
 def cmd_candidates(args, app) -> int:
@@ -265,8 +268,12 @@ def run_line(x) -> str:
     stop = (f"; site stopped: {x.stopped}" if x.stopped else
             f"; failed in {x.error_step}, a bug in the explorer: taken off the queue" if x.error_step else
             f"; taint: {', '.join(x.taint_codes)}" if x.taint_codes else "")
-    return (f"{x.code:<24} {x.status or '-':<4} {x.bytes:>9,} B  {x.stage}{moved}  links {x.links_queued}/{x.links_offered}"
-            f"  records {x.records}  {x.url[:80]}{stop}")
+    from .extract import MAX_RECORDS
+
+    more = f"; {x.left_out:,} more records left out (at most {MAX_RECORDS} a page)" if x.left_out else ""
+    stop += f"; {looks.SAID[x.code]}" if x.code in looks.SAID else ""
+    return (f"{x.said or x.code:<24} {x.status or '-':<4} {x.bytes:>9,} B  {x.stage}{moved}  links {x.links_queued}/{x.links_offered}"
+            f"  records {x.records}  {x.url[:80]}{stop}{more}")
 
 
 def _sandbox(app):
@@ -312,19 +319,39 @@ def cmd_check(args, app) -> int:
     return 0 if r["fenced"] else 1
 
 
+def _may_read(app, conn, frontier) -> bool:
+    """Whether a run now has a URL it may read, by the cycle's own rules (``order_batch``): not a site that had its pages for the
+    day, not the URLs of an order that is paused, finished or out of pages today. Orders that cannot be read: any queued URL."""
+    from .cycle import order_batch
+    from .reach import orders as reach_orders
+    try:
+        live = reach_orders.running(app.home, conn, app.now())
+    except (OSError, ValueError, sqlite3.Error):
+        return conn.execute("SELECT 1 FROM explorer_frontier WHERE status='queued' LIMIT 1").fetchone() is not None
+    return next(order_batch(frontier, 1, live.reads, dict(live.left)), None) is not None
+
+
 def cmd_run(args, app) -> int:
     """One cycle: probe, fetch, parse in the sandbox, follow links, move sites on the trial ladder."""
     from .. import heartbeat, stopcodes
+    from . import due
     from .cycle import order_batch, run_cycle
     from .gate import ExplorerGate
+    began = app.now()
     conn = store.connect(app.home)
     gate = ExplorerGate(conn, app.policy, app.cfg, app.home, now=app.now)
-    waiting = conn.execute("SELECT 1 FROM explorer_frontier WHERE status='queued' LIMIT 1").fetchone() is not None
+    waiting = _may_read(app, conn, gate.frontier)
+    held = ""  # why work waits that this run may not read: the last tries failed, or an order's file is refused
+    if not waiting:
+        failure = due.last_failure(app.home, began)
+        held = (failure if due.held_back(app.home, conn, began, failure) else
+                due.ORDER_REFUSED if due.of_refused_orders(app.home, conn) else "")
 
     def beat(code: int, why: str = "", *, worked: bool = False, online: bool | None = None) -> int:
         """The heartbeat of this run (not of a dry run), then the exit code."""
         if not args.dry_run:
-            heartbeat.explorer_beat(app.home, now=app.now(), due=waiting, worked=worked, why=why, online=online)
+            heartbeat.explorer_beat(app.home, now=app.now(), due=bool(waiting or held or worked), worked=worked, why=why, online=online,
+                                    began=began, boot=heartbeat.boot_time(app.now()))
         return code
     try:
         if gate.stopped:
@@ -368,22 +395,31 @@ def cmd_run(args, app) -> int:
             print(f"explore run: this machine had no network at the start; it came back after {round(waited)} s")
         live = reach_orders.running(app.home, conn, app.now())  # the running orders whose stop rule is not met; their rows only
         rep = asyncio.run(run_cycle(gate, sb, args.limit, on_records=live.on_records(writer), online=online, orders=live.reads,
-                                    only_listed_orders=True, order_pages_left=live.left))
+                                    only_listed_orders=True, order_pages_left=live.left,
+                                    sites_at_once=gate.frontier.limits.sites_at_once))
         for x in rep.lines:
             print(run_line(x))
-        for said in reach_orders.settle(app.home, app.now(), gate.frontier.log):
+        clock, _ = clockwatch.look(conn, app.now(), heartbeat.EXPLORER_PERIOD_S, clockwatch.machine())
+        for said in reach_orders.settle(app.home, app.now(), gate.frontier.log, age_now=min(clock.known, app.now())):
             print(said)
         print(f"{len(rep.lines)} pages, {rep.probes} probes, {len(rep.records)} records"
               + (f"; halted: {rep.halted}" if rep.halted else ""))
         _say_stopped(rep.stopped_for_alex)
         if rep.records or writer.failed:
             print(f"handoff: {writer.written} written to {out_dir(app.home)}, {writer.refused} not written"
-                  + (f" ({writer.failed})" if writer.failed else ""))
+                  + (f" ({writer.failed})" if writer.failed else
+                     " (" + ", ".join(f"{k} {v}" for k, v in sorted(writer.reasons.items())) + ")" if writer.reasons else ""))
         if rep.errors:
             print(error_line(rep, gate.frontier.log.path), file=sys.stderr)
+        waits = gate.fetcher.gate.shared.path
+        unreadable = waits_problem(waits)
+        if unreadable:  # nothing could be sent: an hourly unit must not read as a success
+            print(f"explore run: the stored Retry-After waits can't be read ({unreadable}). {unreadable_remedy(str(waits))}",
+                  file=sys.stderr)
         offline = heartbeat.halt_code(rep.halted) == "offline"
-        return beat(run_exit(rep), heartbeat.halt_code(rep.halted) or ("cycle_error" if rep.errors else ""),
-                    worked=any(not x.error_step for x in rep.lines), online=False if offline else None)
+        worked, why = due.run_result(rep.lines)
+        return beat(run_exit(rep) or (1 if unreadable else 0), heartbeat.halt_code(rep.halted) or ("cycle_error" if rep.errors else why or held),
+                    worked=worked, online=False if offline else None)
     finally:
         asyncio.run(gate.aclose())
         conn.close()
@@ -552,6 +588,10 @@ def cmd_status(args, app) -> int:
         from .. import control
         note = read_stop(app.home) or control.read_stop(app.home)
         print("state:    " + (_stopped_line(app) if note else "not stopped (no STOP file)"))
+        waits = pace_path(app.home)
+        unreadable = waits_problem(waits)
+        if unreadable:
+            print(f"waits:    the stored Retry-After waits can't be read ({unreadable}). {unreadable_remedy(str(waits))}")
         why = _sandbox(app).unavailable()
         print("sandbox:  " + (f"unavailable: {why}" if why else "bwrap present (`explore check` proves the fences)"))
         used = ledger_sum(conn, "bytes", app.now() - 86400)  # the same rolling window the fetcher's budget uses
@@ -604,10 +644,12 @@ def cmd_inbox(args, app) -> int:
         print("explorer inbox: off (config.yaml explorer.read_inbox: false); nothing read")
         return 0
     verb = "would be stored" if args.dry_run else "stored"
-    print(f"{rep.lines} lines from {rep.files} files: {rep.stored + rep.updated if not args.dry_run else rep.lines - rep.bad - rep.dropped_taint - rep.copies} "
+    left_out = rep.bad + rep.dropped_taint + rep.copies + rep.forgotten
+    print(f"{rep.lines} lines from {rep.files} files: {rep.stored + rep.updated if not args.dry_run else rep.lines - left_out} "
           f"{verb} (held, Tier 3; {rep.tainted} tainted), {rep.dropped_taint} dropped for taint, {rep.bad} refused"
           + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(rep.reasons.items())) + ")" if rep.reasons else "")
-          + (f", {rep.copies} already stored from another page" if rep.copies else ""))
+          + (f", {rep.copies} already stored from another page" if rep.copies else "")
+          + (f", {rep.forgotten} of a company you had forgotten, not stored" if rep.forgotten else ""))
     for f in rep.skipped_files:
         print(f"  skipped {f}")
     return 0

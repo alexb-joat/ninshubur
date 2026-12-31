@@ -10,14 +10,16 @@ import html
 import io
 import re
 import sqlite3
+import sys
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from .analyze.suggest import Suggester
 from .db import rows, uj
-from .logs import write_private
+from .logs import CannotJudge, write_keeping_notes, write_private
 from .schedule import health_label, status_summary
 
 KIND_LABELS = {
@@ -32,10 +34,10 @@ STATUS_ORDER = ("new", "accepted", "held", "done", "dismissed", "expired")
 def parse_since(s: str | None, now: float) -> float | None:
     if not s:
         return None
-    s = s.strip().lower()
-    n, unit = (s[:-1], s[-1]) if s[-1] in "dwh" else (s, "d")
-    mult = {"h": 3600, "d": 86400, "w": 7 * 86400}[unit]
-    return now - float(n) * mult
+    m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)([hdw]?)", s.strip().lower())
+    if not m:
+        raise ValueError(f"--since takes a number and h, d or w, like 12h, 7d or 2w; got {s!r}")
+    return now - float(m[1]) * {"h": 3600, "d": 86400, "w": 7 * 86400}[m[2] or "d"]
 
 
 PROSPECT_COLUMNS = ["event", "event_date", "role", "name", "title", "company", "domain", "handle", "source_url", "fetched_at", "seen_events"]
@@ -75,13 +77,13 @@ def prospect_rows(conn: sqlite3.Connection, *, event: str | None = None, profile
     out = []
     for r in rows(conn, sql, params):
         r = dict(r)
-        r["event_date"] = _day(r["event_date"], tz)
-        r["fetched_at"] = _dt(r["fetched_at"], tz)
+        r["event_date"] = _csv_day(r["event_date"], tz)
+        r["fetched_at"] = _dt(r["fetched_at"], tz) if r["fetched_at"] else ""
         out.append(r)
     return out
 
 
-_FORMULA_START = "=+-@"
+_FORMULA_START = "=+-@\uff1d\uff0b\uff0d\uff20"  # and the full-width forms OWASP names
 _PLAIN_NUMBER = re.compile(r"[+-]?\d+(\.\d+)?")
 
 
@@ -90,7 +92,7 @@ def _cell(value):
     LibreOffice and Sheets run a cell that starts with = + - @ as a formula. Rule: None becomes ""; numbers (int,
     float, bool) pass through unchanged so numeric columns stay numeric; any other value is turned into text first; a string gets a leading apostrophe when
     it starts with a tab or carriage return, or when its first character after any leading whitespace (spaces,
-    newlines, tabs) is one of = + - @. The text is prefixed, never stripped or changed. A string that is only a
+    newlines, tabs) is one of = + - @ or their full-width forms. The text is prefixed, never stripped or changed. A string that is only a
     plain decimal number ("-5", "+3.50", "-1.00") is left alone: it is a number, not a formula, and the formatted
     money columns can be negative. Everything else is returned unchanged."""
     if value is None:
@@ -160,12 +162,30 @@ def gather(conn: sqlite3.Connection, suggester: Suggester, *, profile: str | Non
     }
 
 
-def _day(ts: float | None, tz: ZoneInfo) -> str:
-    return "-" if not ts else datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d")
+def calendar_day(ts: float | None) -> str:
+    """A deadline, or another day of a suggestion (window, expiry): the UTC day, as the calendar (``sinks/ics.py``) and the suggestion's own text
+    name it, so all of them say the same in every time zone."""
+    return "-" if not ts else datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%d")
+
+
+def stored_day(ts: float | None, tz: ZoneInfo) -> str:
+    """The day of any other stored time. A date without a time is stored as midnight UTC: it is that day everywhere, not the
+    evening before west of UTC. Anything else is a moment, shown on the day it falls in ``tz``."""
+    return "-" if not ts else datetime.fromtimestamp(ts, UTC if ts % 86400 == 0 else tz).strftime("%Y-%m-%d")
 
 
 def _dt(ts: float | None, tz: ZoneInfo) -> str:
     return "-" if not ts else datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d %H:%M")
+
+
+def _csv_day(ts: float | None, tz: ZoneInfo) -> str:
+    """A missing date is an empty cell: a "-" is where a formula starts (``_cell``), and no filter or import takes it for empty."""
+    return stored_day(ts, tz) if ts else ""
+
+
+def _csv_due(ts: float | None) -> str:
+    """The same for a day of a suggestion (deadline, window, expiry)."""
+    return calendar_day(ts) if ts else ""
 
 
 def badges(s: dict) -> list[str]:
@@ -181,34 +201,52 @@ def badges(s: dict) -> list[str]:
 
 
 # --- Markdown ---------------------------------------------------------------------------------
+_MD_MARKS = re.compile(r"[\\`*\[\]<|]|&(?=#?\w+;)")
+
+
+def _md(value: object) -> str:
+    """Crawled text as text in Markdown: a title can't make an image, a link, a tag, a table cell or a line of its own.
+    ``_`` stays bare (a word like source_suspect shows as it is), and so does an address, which a viewer may link."""
+    return _MD_MARKS.sub(lambda m: "\\" + m.group(), " ".join(str("" if value is None else value).split()))
+
+
+def _md_link(url: object) -> str:
+    """A page's address as a link when it is https, else as text."""
+    url = str(url or "")
+    if not url.startswith("https://"):
+        return _md(url)
+    to = re.sub(r"[\s()<>\\\[\]`|*]", lambda m: quote(m.group(), safe=""), url)
+    return f"[{_md(url)}]({to})"
+
+
 def render_md(d: dict) -> str:
     tz = ZoneInfo(d["tz"])
     out = [f"# Ninshubur digest: {d['profile']}", "",
            f"Generated {_dt(d['generated_at'], tz)} ({d['tz']}). Statuses: {', '.join(d['statuses'])}."
-           + (f" Updated since {_day(d['since'], tz)}." if d["since"] else ""), "",
+           + (f" Updated since {stored_day(d['since'], tz)}." if d["since"] else ""), "",
            f"**{len(d['suggestions'])} suggestions**, " + ", ".join(f"{n} {KIND_LABELS.get(k, k)}" for k, n in sorted(d["counts"].items()))
            + f". Live expected value {d['total_value']:.0f} USD for {d['total_minutes']:.0f} minutes of human time.", ""]
     for kind, items in sorted(d["by_kind"].items(), key=lambda kv: -sum(s["est_value"] for s in kv[1])):
         out.append(f"## {KIND_LABELS.get(kind, kind)}")
         out.append("")
         for s in items:
-            out.append(f"### #{s['id']} {s['title']}")
-            out.append(f"*{s['status']}* · {' · '.join(badges(s))} · value **{s['est_value']:.0f} USD** · cost {s['est_cost']:.0f} USD"
+            out.append(f"### #{s['id']} {_md(s['title'])}")
+            out.append(f"*{s['status']}* · {' · '.join(_md(b) for b in badges(s))} · value **{s['est_value']:.0f} USD** · cost {s['est_cost']:.0f} USD"
                        f" · ROI {s['roi']:.1f} · confidence {s['confidence']:.2f}")
-            win = f" (best {_day(s['best_window_start'], tz)} to {_day(s['best_window_end'], tz)})" if s.get("best_window_start") else ""
-            out.append(f"Due {_day(s.get('deadline'), tz)}{win}; expires {_day(s['expires_at'], tz)}.")
+            win = f" (best {calendar_day(s['best_window_start'])} to {calendar_day(s['best_window_end'])})" if s.get("best_window_start") else ""
+            out.append(f"Due {calendar_day(s.get('deadline'))}{win}; expires {calendar_day(s['expires_at'])}.")
             out.append("")
             for r in s["reasons"]:
-                out.append(f"- {r}")
+                out.append(f"- {_md(r)}")
             out.append("")
             out.append("Steps:")
             for i, st in enumerate(s["steps"], 1):
-                out.append(f"{i}. {st}")
+                out.append(f"{i}. {_md(st)}")
             out.append("")
             out.append("Evidence:")
             for e in s["evidence"]:
                 vals = ", ".join(f"{k}={v}" for k, v in e.get("values", {}).items())
-                out.append(f"- [{e.get('url')}]({e.get('url')}) ({e.get('source')}, T{e.get('tier')}, fetched {_dt(e.get('fetched_at'), tz)}) {vals}")
+                out.append(f"- {_md_link(e.get('url'))} ({_md(e.get('source'))}, T{e.get('tier')}, fetched {_dt(e.get('fetched_at'), tz)}) {_md(vals)}")
             out.append("")
             pr = d.get("prospects", {}).get(s["id"])
             if pr:
@@ -217,14 +255,13 @@ def render_md(d: dict) -> str:
                 out.append("| Role | Name | Title | Company | Domain | Handle | Page |")
                 out.append("|---|---|---|---|---|---|---|")
                 for r in pr:
-                    out.append(f"| {r['role']} | {r['name']} | {r.get('title') or ''} | {r.get('company') or ''} | {r.get('domain') or ''} | "
-                               f"{r.get('handle') or ''} | {r['source_url']} |")
+                    out.append("| " + " | ".join(_md(r.get(c)) for c in ("role", "name", "title", "company", "domain", "handle", "source_url")) + " |")
                 out.append("")
     if d["held"]:
         out.append("## Held (not actionable until the source is reviewed or corroborated)")
         out.append("")
         for s in d["held"]:
-            out.append(f"- #{s['id']} [{s['kind']}] {s['title']}: {s.get('held_reason')}")
+            out.append(f"- #{s['id']} [{s['kind']}] {_md(s['title'])}: {_md(s.get('held_reason'))}")
         out.append("")
     out.append("## Sources")
     out.append("")
@@ -233,13 +270,13 @@ def render_md(d: dict) -> str:
     for src in d["sources"]:
         due = (src["reviewed_at"] or 0) + (src["review_every_days"] or 0) * 86400
         out.append(f"| {src['name']} | {src['adapter']} | {src['tier']} | {src['reputation']:.2f} | {health_label(src)} | "
-                   f"{_dt(src['next_due_at'], tz)} | {_day(due, tz)} |")
+                   f"{_dt(src['next_due_at'], tz)} | {stored_day(due, tz)} |")
     out.append("")
     if d["candidates"]:
         out.append("## Candidate hosts seen in content (never fetched; admit with `sources add`)")
         out.append("")
         for c in d["candidates"]:
-            out.append(f"- {c['host']} (x{c['count']}, via {c['found_in_source']}: {c['reason']})")
+            out.append(f"- {_md(c['host'])} (x{c['count']}, via {_md(c['found_in_source'])}: {_md(c['reason'])})")
         out.append("")
     return "\n".join(out)
 
@@ -264,7 +301,7 @@ def render_html(d: dict) -> str:
            f"<title>Ninshubur digest: {e(d['profile'])}</title><style>{_CSS}</style></head><body>",
            f"<h1>Ninshubur digest: {e(d['profile'])}</h1>",
            f"<p class=\"meta\">Generated {_dt(d['generated_at'], tz)} ({e(d['tz'])}). Statuses: {e(', '.join(d['statuses']))}."
-           + (f" Updated since {_day(d['since'], tz)}." if d["since"] else "") + "</p>",
+           + (f" Updated since {stored_day(d['since'], tz)}." if d["since"] else "") + "</p>",
            f"<p><b>{len(d['suggestions'])} suggestions</b>, " + e(", ".join(f"{n} {KIND_LABELS.get(k, k)}" for k, n in sorted(d["counts"].items())))
            + f". Live expected value {d['total_value']:.0f} USD for {d['total_minutes']:.0f} minutes of human time.</p>"]
     for kind, items in sorted(d["by_kind"].items(), key=lambda kv: -sum(s["est_value"] for s in kv[1])):
@@ -275,8 +312,8 @@ def render_html(d: dict) -> str:
             bd = "".join(f"<span class=\"badge{' held' if b.startswith('held') else ''}\">{e(b)}</span>" for b in badges(s))
             out.append(f"<p class=\"meta\"><i>{e(s['status'])}</i> {bd} value <b>{s['est_value']:.0f} USD</b> · cost {s['est_cost']:.0f} USD"
                        f" · ROI {s['roi']:.1f} · confidence {s['confidence']:.2f}</p>")
-            win = f" (best {_day(s['best_window_start'], tz)} to {_day(s['best_window_end'], tz)})" if s.get("best_window_start") else ""
-            out.append(f"<p>Due {_day(s.get('deadline'), tz)}{win}; expires {_day(s['expires_at'], tz)}.</p>")
+            win = f" (best {calendar_day(s['best_window_start'])} to {calendar_day(s['best_window_end'])})" if s.get("best_window_start") else ""
+            out.append(f"<p>Due {calendar_day(s.get('deadline'))}{win}; expires {calendar_day(s['expires_at'])}.</p>")
             out.append("<ul>" + "".join(f"<li>{e(r)}</li>" for r in s["reasons"]) + "</ul>")
             out.append("<p>Steps:</p><ol>" + "".join(f"<li>{e(st)}</li>" for st in s["steps"]) + "</ol>")
             out.append("<p>Evidence:</p><ul>")
@@ -306,7 +343,7 @@ def render_html(d: dict) -> str:
     for src in d["sources"]:
         due = (src["reviewed_at"] or 0) + (src["review_every_days"] or 0) * 86400
         out.append(f"<tr><td>{e(src['name'])}</td><td>{e(src['adapter'])}</td><td>{src['tier']}</td><td>{src['reputation']:.2f}</td>"
-                   f"<td>{e(health_label(src))}</td><td>{_dt(src['next_due_at'], tz)}</td><td>{_day(due, tz)}</td></tr>")
+                   f"<td>{e(health_label(src))}</td><td>{_dt(src['next_due_at'], tz)}</td><td>{stored_day(due, tz)}</td></tr>")
     out.append("</table>")
     if d["candidates"]:
         out.append("<h2>Candidate hosts (never fetched)</h2><ul>")
@@ -332,8 +369,9 @@ def render_csv_suggestions(d: dict) -> str:
         w.writerow([_cell(v) for v in (
             s["id"], s["kind"], s.get("profile") or "", s["status"], s.get("held_reason") or "", s["title"],
             f"{s['est_value']:.2f}", f"{s['est_cost']:.2f}", f"{s['roi']:.2f}", f"{s['confidence']:.2f}",
-            _day(s.get("deadline"), tz), _day(s.get("best_window_start"), tz), _day(s.get("best_window_end"), tz),
-            _day(s["expires_at"], tz), ev.get("source", ""), ev.get("tier", ""), ev.get("url", ""), _dt(ev.get("fetched_at"), tz),
+            _csv_due(s.get("deadline")), _csv_due(s.get("best_window_start")), _csv_due(s.get("best_window_end")),
+            _csv_due(s["expires_at"]), ev.get("source", ""), ev.get("tier", ""), ev.get("url", ""),
+            _dt(ev.get("fetched_at"), tz) if ev.get("fetched_at") else "",
             " | ".join(s["steps"]), " | ".join(s["reasons"]), "yes" if s.get("exploring") else "")])
     return "﻿" + buf.getvalue()
 
@@ -350,10 +388,12 @@ def render_csv_items(conn: sqlite3.Connection, *, since: float | None, tz: ZoneI
     w = _writer(buf, ITEM_COLUMNS)
     for r in rows(conn, sql, params):
         a = uj(r["attrs"])
-        dates = "; ".join(f"{p.split('=')[0]} {_day(float(p.split('=')[1]), tz)}" for p in (r["dates"] or "").split(",") if "=" in p)
+        dated = [p.split("=") for p in (r["dates"] or "").split(",") if "=" in p]
+        # a deadline is the day the suggestion and the calendar give; an event with a time is on the day it is in the user's zone
+        dates = "; ".join(f"{k} {calendar_day(float(at)) if k.endswith('_deadline') else stored_day(float(at), tz)}" for k, at in dated)
         w.writerow([_cell(v) for v in (
-            r["source"], r["kind"], r["title"], r["url"] or "", _day(r["published_at"], tz), a.get("city", ""), a.get("country", ""),
-            a.get("company", ""), dates, r["tainted"], r["held"], _day(r["gone_at"], tz))])
+            r["source"], r["kind"], r["title"], r["url"] or "", _csv_day(r["published_at"], tz), a.get("city", ""), a.get("country", ""),
+            a.get("company", ""), dates, r["tainted"], r["held"], _csv_day(r["gone_at"], tz))])
     return "﻿" + buf.getvalue()
 
 
@@ -366,7 +406,9 @@ def default_name(what: str, fmt: str, profile: str | None, now: float) -> str:
 
 def export(conn: sqlite3.Connection, suggester: Suggester, home: Path, *, what: str, fmt: str, profile: str | None,
            statuses: tuple[str, ...], since: float | None, now: float, tz: ZoneInfo, out: Path | None = None,
-           event: str | None = None) -> Path:
+           event: str | None = None, kept: list[Path] | None = None) -> Path:
+    """Write one export and give its path. ``out`` is replaced as it stands; under the usual name a file someone changed is kept
+    beside the new one, and its new path is added to ``kept``."""
     if what == "items":
         if fmt != "csv":
             raise ValueError("items export is csv only")
@@ -385,12 +427,14 @@ def export(conn: sqlite3.Connection, suggester: Suggester, home: Path, *, what: 
             text = render_csv_suggestions(d)
         else:
             raise ValueError(f"unknown format {fmt}")
-    path = out or (home / "feeds" / default_name(what, fmt, profile, now))
-    write_private(path, text)
-    return path
+    if out:
+        write_private(out, text)
+        return out
+    return write_keeping_notes(home, default_name(what, fmt, profile, now), text, kept)
 
 
-def weekly_digests(conn: sqlite3.Connection, suggester: Suggester, home: Path, profiles: list[str], now: float, tz: ZoneInfo) -> list[Path]:
+def weekly_digests(conn: sqlite3.Connection, suggester: Suggester, home: Path, profiles: list[str], now: float, tz: ZoneInfo,
+                   kept: list[Path] | None = None) -> list[Path]:
     """Called by the daemon: one Markdown digest per profile when the ISO week changes."""
     week = time.strftime("%G-W%V", time.gmtime(now))
     last = conn.execute("SELECT value FROM meta WHERE key='last_digest_week'").fetchone()
@@ -398,7 +442,10 @@ def weekly_digests(conn: sqlite3.Connection, suggester: Suggester, home: Path, p
         return []
     written = []
     for p in profiles or [None]:
-        written.append(export(conn, suggester, home, what="digest", fmt="md", profile=p, statuses=("new", "accepted", "held"),
-                              since=None, now=now, tz=tz))
+        try:
+            written.append(export(conn, suggester, home, what="digest", fmt="md", profile=p, statuses=("new", "accepted", "held"),
+                                  since=None, now=now, tz=tz, kept=kept))
+        except CannotJudge as e:   # this week's digest is there already: the others still get theirs
+            print(f"weekly digest not written: {e.strerror}", file=sys.stderr)
     conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_digest_week', ?)", (week,))
     return written

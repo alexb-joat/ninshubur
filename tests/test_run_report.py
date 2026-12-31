@@ -410,3 +410,21 @@ def test_the_timing_names_no_source(home):
 def test_the_percentile_is_nearest_rank():
     assert RR._percentile([1], 90) == 1
     assert RR._percentile(list(range(1, 11)), 50) == 5 and RR._percentile(list(range(1, 11)), 90) == 9
+
+
+def test_a_window_of_days_ends_now(home):
+    """A row written while the clock was weeks ahead was counted in "the last 7 days"."""
+    build_db(home)
+    before = report(home, days=7)["sections"]["window"]
+    conn = connect(home)
+    add_fetch(conn, NOW + 40 * 86400, "acme", 200)
+    conn.commit()
+    conn.close()
+    assert report(home, days=7)["sections"]["window"] == before
+    assert report(home)["sections"]["window"]["fetches"] > before["fetches"]  # "everything stored" still is
+
+
+def test_the_refused_redirects_are_not_said_to_be_refused_before_any_request(home):
+    build_db(home)
+    page = RR.render_markdown(report(home))
+    assert "Redirects the gate would not follow, by code:" in page and "before any request" not in page

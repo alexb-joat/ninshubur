@@ -286,6 +286,33 @@ def test_results_decide_names_the_sources_it_feeds_and_refuses_what_the_cli_refu
     assert _decide(page, {"suggestion": "1", "decision": "accept"})[0] == 422
 
 
+@pytest.mark.parametrize("decision,done", [("accept", "accepted"), ("dismiss", "dismissed")])
+def test_results_decide_says_it_is_done_when_only_the_calendar_file_failed(page, fixture_db, monkeypatch, decision, done):
+    from ninshubur.sinks import ics
+
+    def refuse(path, data, **_):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    conn = connect(fixture_db)
+    sid = suggestion(conn, keys(fixture_db, conn)["Gamma Cloud"], [], fp="fp-gamma-demo")
+    conn.execute("UPDATE suggestions SET deadline=? WHERE id=?", (NOW + DAY, sid))  # only a date makes a calendar entry
+    conn.commit()
+    conn.close()
+    _, pre = _decide(page, {"suggestion": sid, "decision": decision})
+    with monkeypatch.context() as m:
+        m.setattr(ics, "write_private", refuse)
+        status, out = _decide(page, {"suggestion": sid, "decision": decision, "confirm": True, "expect": pre["status"]})
+    assert status == 200 and out["written"] is True and out["title"] == f"#{sid} {done}"
+    assert "The decision is saved, but the calendar file timings.ics could not be written (Permission denied)" in out["lines"][-1]
+    conn = connect_readonly(fixture_db)
+    assert [r["status"] for r in conn.execute("SELECT status FROM suggestions WHERE id=?", (sid,))] == [done]
+    conn.close()
+    _, pre = _decide(page, {"suggestion": 1, "decision": "dismiss"})  # the next decision writes the whole file again
+    status, out = _decide(page, {"suggestion": 1, "decision": "dismiss", "confirm": True, "expect": pre["status"]})
+    assert status == 200 and "calendar" not in out["lines"][-1]
+    assert ("fp-gamma-demo" in (fixture_db / "feeds" / "timings.ics").read_text(encoding="utf-8")) is (decision == "accept")
+
+
 def test_results_decide_keeps_the_write_checks(page, fixture_db):
     payload = {"suggestion": 1, "decision": "dismiss", "confirm": True, "expect": "accepted"}
     assert page.post("/api/decide", payload, token=None)[0] == 403

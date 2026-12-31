@@ -52,27 +52,27 @@
   }
 
   /* ---- talking to the server ---- */
-  async function call(path, init) {
+  async function call(path, init, payload) {
     try {
       const r = await fetch(path, { cache: 'no-store', credentials: 'same-origin', ...init, headers: { 'X-Ninshubur-Token': P.TOKEN, ...(init && init.headers) } });
       let body = {};
-      try { body = await r.json(); } catch (e) { body = {}; }
+      try { body = await r.json(); } catch (e) { if (r.ok) throw e; body = {}; }
       return { ok: r.ok, status: r.status, body };
     } catch (e) {
-      return { ok: false, status: 0, body: { error: 'Ninshubur\'s server did not answer. Is `ninshubur serve` still running? Nothing was written.' } };
+      return P.noAnswer(payload, 'Ninshubur\'s server did not answer. Is `ninshubur serve` still running? Nothing was written.');
     }
   }
   const get = (path) => call(path, { method: 'GET' });
-  const post = (path, payload) => call(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const post = (path, payload) => call(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }, payload);
 
   /* ---- preview, then the one button that says what it does ----
      o: title, path, payload, confirmText (string, or a function of the preview's answer), danger, confirm(previewBody) -> extra
-     fields for the confirming POST, extra(previewBody) -> nodes shown under the lines, closeOnDone, done(res). */
-  let owner = 0;
+     fields for the confirming POST, extra(previewBody) -> nodes shown under the lines, closeOnDone, done(res), refused(res) when
+     the preview itself is refused (done and reread run also when the
+     dialog was closed meanwhile, so they name what they were asked for), reread() when no answer came to the confirming POST: show what the server holds now; back(): see claim in app.js. */
   function ask(o) {
     const dlg = $('dlg'), title = $('dlg-h'), body = $('dlg-body'), acts = $('dlg-acts');
-    const me = ++owner;
-    const mine = () => me === owner && dlg.open;
+    const mine = P.claim(o.back);
     const lines = h('div');
     const close = () => { if (dlg.open) dlg.close(); };
     const cancel = h('button', { class: 'btn', type: 'button' }, o.cancelText || 'Cancel');
@@ -82,7 +82,7 @@
     const draw = (res, extra) => {
       const b = res.body || {};
       title.textContent = b.title || o.title;
-      put(lines, b.error ? h('p', null, st('stop', 'Not done'), ' ', b.error) : null,
+      put(lines, b.error ? h('p', null, P.verdict(b), ' ', b.error) : null,
         o.lines && !b.error && b.written === false ? o.lines(b) : (b.lines || []).map((l) => h('p', null, l)), extra || null);
     };
     go.addEventListener('click', async () => {
@@ -91,14 +91,15 @@
       go.disabled = true;
       const res = await post(o.path, { ...o.payload, ...(o.confirm ? o.confirm(preview.body) : {}), confirm: true });
       busy = false;
-      if (me !== owner) return;
-      if (res.ok && o.closeOnDone) { close(); if (o.done) o.done(res); return; }
-      draw(res);
-      const shut = h('button', { class: 'btn pri', type: 'button' }, 'Close');
-      shut.addEventListener('click', close);
-      put(acts, shut);
-      shut.focus();
-      if (o.done) o.done(res);
+      if (mine() && res.ok && o.closeOnDone) close();
+      else if (mine()) {
+        draw(res);
+        const shut = h('button', { class: 'btn pri', type: 'button' }, 'Close');
+        shut.addEventListener('click', close);
+        put(acts, shut);
+        shut.focus();
+      }
+      if (res.body.unknown) { P.load(); if (o.reread) o.reread(); } else if (o.done) o.done(res);
     });
     title.textContent = o.title;
     put(lines, h('p', { class: 'dim' }, 'Reading what would change…'));
@@ -109,6 +110,7 @@
       if (!mine()) return;
       preview = res;
       draw(res, res.ok && o.extra ? o.extra(res.body) : null);
+      if (!res.ok && o.refused) o.refused(res);
       if (typeof o.confirmText === 'function') go.textContent = o.confirmText(res.body);
       go.disabled = !(res.ok && res.body && res.body.written === false && !res.body.nothing);
       if (!go.disabled) go.focus();
@@ -162,19 +164,47 @@
   const cellText = (v) => (v === null || v === undefined ? null : Array.isArray(v) ? v.join(' | ') : typeof v === 'boolean' ? (v ? 'true' : 'false') : String(v));
   function orderTable(table, types) {
     const cols = table.columns || [], numeric = (c) => ['int', 'float', 'money'].includes((types || {})[c]), dated = (c) => ['date', 'datetime'].includes((types || {})[c]);
+    const marked = !!table.left_out_by_keep;   // an order with conditions: why a row that stays could not be judged
     const head = h('tr', null, cols.map((c) => h('th', { class: numeric(c) ? 'n' : '' }, c)),
-      h('th', null, 'source'), h('th', null, 'stage · grade'), h('th', null, 'found'));
+      h('th', null, 'source'), h('th', null, 'stage · grade'), h('th', null, 'found'), marked ? h('th', null, 'unclear') : null);
     const body = (table.rows || []).map((r) => h('tr', null,
       cols.map((c) => { const t = cellText(r.fields[c]); return h('td', { class: numeric(c) ? 'n' : dated(c) ? 'nw' : '', 'data-label': c }, t === null ? h('span', { class: 'dim', title: 'not on the page' }, '—') : t); }),
       h('td', { 'data-label': 'source', class: 'mono' }, r.source || '—'),
       h('td', { 'data-label': 'stage · grade' }, (r.stage || '—') + ' · ', h('span', { class: 'grade' + (/^F/.test(r.grade) ? ' f' : '') }, r.grade || '—')),
-      h('td', { 'data-label': 'found' }, r.found_at || '—')));
+      h('td', { 'data-label': 'found' }, r.found_at || '—'), marked ? h('td', { 'data-label': 'unclear' }, r.unclear || '') : null));
     return h('div', { class: 'tscroll' }, stack(h('table', { class: 't stack or-rec' }, h('thead', null, head), h('tbody', null, body))));
+  }
+  /* what the detectors keep out of an order's table: flagged records by site, and sites stopped for what a page sent */
+  function detectorNotes(table) {
+    const by = Object.entries(table.left_out_sites || {}).map(([site, n]) => site + ': ' + n).join(', ');
+    const lines = [table.left_out ? table.left_out + ' records are left out because a detector flagged them' + (by ? ' or the page they were read on (' + by + ')' : '') + '.' : null,
+      ...(table.stopped_sites || []).map((x) => x.line + '.')].filter(Boolean);
+    return lines.length ? h('div', null, lines.map((x) => h('p', { class: 'dim small' }, x))) : null;
+  }
+
+  /* The rows an order's words and its conditions keep out of its table: how many, by which of them, and the rows themselves behind a button. */
+  const LEFT_OUT = [['left_out_by_words', (x) => x.field + ': ' + x.word], ['left_out_by_keep', (x) => x.field + ' ' + x.rule]];
+  function leftOutRows(table, types) {
+    const said = LEFT_OUT.filter(([key]) => table[key]).map(([key, named]) => leftOutBox(table, table[key], named, types));
+    return said.length ? said : null;
+  }
+  function leftOutBox(table, l, named, types) {
+    const by = 'left out by', rows = l.rows.map((r) => ({ ...r, fields: { [by]: r.by.map(named).join(', '), ...r.fields } }));
+    const box = h('div', { hidden: true }, rows.length ? orderTable({ columns: [by, ...table.columns], rows }, types) : null,
+      l.total > rows.length ? h('p', { class: 'dim small' }, 'The first ' + rows.length + ' of ' + l.total + ' are shown.') : null);
+    const btn = h('button', { class: 'btn sm', type: 'button', 'aria-expanded': 'false' }, 'Show them');
+    btn.addEventListener('click', () => { box.hidden = !box.hidden; btn.textContent = box.hidden ? 'Show them' : 'Hide them'; btn.setAttribute('aria-expanded', String(!box.hidden)); });
+    return h('div', null, h('p', { class: 'dim small' }, l.line + '. ', rows.length ? btn : null), box);
+  }
+  /* Why a table with stored rows is empty, or null when nothing was left out. */
+  function allLeftOut(table) {
+    const did = [['left_out_by_words', 'words'], ['left_out_by_keep', 'conditions']].filter(([key]) => table[key] && table[key].total).map(([, what]) => what);
+    return did.length ? "Every record is left out by the order's " + did.join(' and ') + '.' : null;
   }
   /* An order's records as CSV or JSON, the very text `ninshubur order results` prints (the CSV through the export's formula guard),
      shown in a sheet as read-only text with a Copy button. The page makes no link and no download from it: no script here sets a URL. */
   async function showOrderFile(id, format) {
-    const dlg = $('dlg');
+    const dlg = $('dlg'), mine = P.claim();
     $('dlg-h').textContent = id + ' · ' + format.toUpperCase();
     put($('dlg-body'), h('p', { class: 'dim' }, 'Reading the records…'));
     const shut = h('button', { class: 'btn', type: 'button' }, 'Close');
@@ -182,7 +212,7 @@
     put($('dlg-acts'), shut);
     if (!dlg.open) dlg.showModal();
     const res = await get('/api/order/results?id=' + encodeURIComponent(id) + '&format=' + format);
-    if (!dlg.open) return res;
+    if (!mine()) return res;
     if (!res.ok) { put($('dlg-body'), h('p', null, st('stop', 'Not read'), ' ', res.body.error || 'The records could not be read.')); return res; }
     const box = h('textarea', { class: 'inp mono or-file', readonly: true, rows: 12, 'aria-label': id + ' as ' + format.toUpperCase() });
     box.value = res.body.text;
@@ -235,7 +265,7 @@
     return wrap;
   }
 
-  window.NinshuburPanels = { s, get, post, ask, current, pct, interval, bar, seg, profileSelect, stack, orderTable, showOrderFile, menu };
+  window.NinshuburPanels = { s, get, post, ask, current, pct, interval, bar, seg, profileSelect, stack, orderTable, leftOutRows, detectorNotes, allLeftOut, showOrderFile, menu };
   nav();
   show();
   window.addEventListener('hashchange', show);

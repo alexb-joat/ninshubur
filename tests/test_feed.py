@@ -384,14 +384,20 @@ def test_an_entry_whose_long_id_hides_a_text_direction_character_is_not_stored(h
     assert [(r["detector_codes"], r["action"]) for r in q] == [("hidden_unicode", "dropped_item")]
 
 
-def test_a_post_with_a_long_or_tag_shaped_id_is_stored_a_second_time_once_after_the_ids_changed(home, monkeypatch):
-    """What CHANGELOG.md tells the reader: these ids are written another way since the version that keeps them whole, and the
-    record stored under the old one stays. Every other post keeps its one record."""
+def _one_feed(home):
+    from tests.conftest import trust, write_config
+    write_config(home, {"site-feeds": {"adapter": "feed", "params": {"feeds": [FEED]},
+                                       "trust": trust(2, "feed_entry.v1", "application/rss+xml|application/atom+xml")}})
+
+
+def test_a_post_with_a_long_or_tag_shaped_id_is_not_stored_again_after_the_ids_changed(home, monkeypatch):
+    """These ids are written another way since the version that keeps them whole: the record stored under the old one is
+    found by it, with the same link and title, also after the title changes later."""
     from ninshubur.adapters import feed
     from ninshubur.db import rows
     from tests.conftest import Env
-    _run_config(home)
-    guids = {"Plain": "id-1", "At the cap": "b" * 300, "One sign": "a &gt; b", "Long": "a" * 301, "Tag-shaped": "post &lt;1&gt;"}
+    _one_feed(home)  # as v0.3.2 stored them: the uid of the cut id, whatever the number of feeds
+    guids = {"Plain": "id-1", "At the cap": "b" * 300, "One sign": "a &gt; b", "Long": "a" * 301, "Tag-shaped": "post &lt;1&gt;", "Only a tag": "&lt;x1&gt;"}
     body = "<rss version='2.0'><channel>" + "".join(
         f"<item><title>{t}</title><guid>{g}</guid><link>https://blog.example.com/{i}</link></item>"
         for i, (t, g) in enumerate(guids.items())) + "</channel></rss>"
@@ -405,7 +411,34 @@ def test_a_post_with_a_long_or_tag_shaped_id_is_stored_a_second_time_once_after_
         n = {r["title"]: r["n"] for r in rows(env.conn, "SELECT title, COUNT(*) AS n FROM items GROUP BY title")}
         stored.append({t: n[t] for t in guids})
     once = dict.fromkeys(guids, 1)
-    assert stored == [once, {**once, "Long": 2, "Tag-shaped": 2}, {**once, "Long": 2, "Tag-shaped": 2}]
+    assert stored == [once, once, once]
+    body = body.replace(">Long<", ">Long, edited<")
+    env = Env(home, _routes(body.encode()), clock=env.clock, admit=False)
+    env.scheduler.readers["feed"] = "edited"
+    env.run_once()
+    titles = sorted(r["title"] for r in rows(env.conn, "SELECT title FROM items WHERE url LIKE 'https://blog.example.com/%'"))
+    assert titles == sorted(["Long, edited" if t == "Long" else t for t in guids])
+
+
+def test_entries_that_shared_a_cut_id_do_not_end_up_in_one_record(home, monkeypatch):
+    from ninshubur.adapters import feed
+    from ninshubur.db import rows
+    from tests.conftest import Env
+    _one_feed(home)  # as v0.3.2 stored them: the uid of the cut id, whatever the number of feeds
+    old = "a" * 300
+    entries = [("Other", old + "3", "y"), ("Same", old + "1", "x"), ("Same", old + "2", "x")]
+    body = "<rss version='2.0'><channel>" + "".join(
+        f"<item><title>{t}</title><guid>{g}</guid><link>https://blog.example.com/{p}</link></item>"
+        for t, g, p in entries) + "</channel></rss>"
+    env = Env(home, _routes(body.encode()))
+    kept = feed.whole_ids
+    for reader, ids in (("before", lambda posts: posts), ("after", kept), ("later", kept)):
+        monkeypatch.setattr(feed, "whole_ids", ids)
+        env.scheduler.readers["feed"] = reader
+        env.run_once()
+        env.clock.advance(2 * 86400)
+        found = sorted(r["title"] for r in rows(env.conn, "SELECT title FROM items WHERE url LIKE 'https://blog.example.com/%'"))
+    assert found == ["Other", "Same", "Same"]
 
 
 def test_sources_add_admits_a_feed_source_with_the_documented_command(home, capsys, monkeypatch, pauses):
@@ -657,3 +690,26 @@ def test_a_big_clean_feed_keeps_its_reputation_across_new_posts(home):
     s = env.source("big")
     assert s["health"] == "ok" and s["reputation"] >= start
     assert rows(env.conn, "SELECT id FROM quarantine WHERE source='big'") == []
+
+
+def _items(body: bytes):
+    from ninshubur.adapters.base import Fetched, get_adapter
+    from tests.conftest import NOW
+    a = get_adapter("feed")
+    src = _src([FEED])
+    plan = a.plan(src, {}, NOW)[0]
+    return a.parse(src, Fetched(plan=plan, status=200, body=body, headers=RSS_TYPE, changed=True, fetched_at=NOW), NOW).items
+
+
+def test_entries_that_share_one_guid_are_each_kept():
+    body = "".join(f"<item><title>Post {n}</title><link>https://blog.example.com/{n}</link>"
+                   "<guid>https://blog.example.com/</guid></item>" for n in (1, 2, 3))
+    items = _items(f"<rss version='2.0'><channel>{body}</channel></rss>".encode())
+    assert [i.title for i in items] == ["Post 1", "Post 2", "Post 3"] and len({i.uid for i in items}) == 3
+
+
+@pytest.mark.parametrize("pub", ["", "<pubDate>Di, 01 Dez 2026 09:30:00 GMT</pubDate>"])
+def test_a_feed_dated_with_dc_date_keeps_the_date(pub):
+    body = (f"<rss version='2.0' xmlns:dc='http://purl.org/dc/elements/1.1/'><channel><item><title>A</title>{pub}"
+            "<link>https://blog.example.com/a</link><dc:date>2026-12-01T09:30:00Z</dc:date></item></channel></rss>")
+    assert [i.published_at for i in _items(body.encode())] == [1796117400.0]

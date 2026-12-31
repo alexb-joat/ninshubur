@@ -77,6 +77,7 @@ class Rater:
     answered_at: tuple[float, float] | None = None  # first and last stored answer (stored raters)
     written_at: float | None = None  # the copy's file modification time (sheet raters)
     fits: list[int | None] | None = None  # 0..100 per row (None: no usable answer); None: the rater gave no fit at all
+    untold: int = 0            # answered rows without a token count
 
 
 def stored_pairs(conn: sqlite3.Connection, sheet: FilledSheet) -> list[tuple[str, str]]:
@@ -102,7 +103,7 @@ def stored_rater(conn: sqlite3.Connection, sheet: FilledSheet, model: str, promp
         if not unheard(r):  # no reply came: an earlier answer stands, or the row is not answered
             newest[(r["subject_key"], r["evidence_hash"])] = r
     labels, failed, missing, runs, slots = [], 0, 0, set(), set()
-    usage, latencies, times, fits = [], [], [], []
+    usage, latencies, times, fits, untold = [], [], [], [], 0
     for row in sheet.rows:
         r = newest.get((row.subject.key, row.subject.evidence_hash))
         slots |= asked.get((row.subject.key, row.subject.evidence_hash), set())
@@ -119,13 +120,14 @@ def stored_rater(conn: sqlite3.Connection, sheet: FilledSheet, model: str, promp
         if r["status"] == "ok" and r["label"] in sheet.labels:
             labels.append(r["label"])
             fits.append(r.get("fit"))
+            untold += r["input_tokens"] is None and r["output_tokens"] is None
         else:
             labels.append(FAILED)
             fits.append(None)
             failed += 1
     return Rater(name=model, kind="stored", local=slots == {"local"}, prompt_hash=prompt_hash,
                  source="run " + ", ".join(map(str, sorted(runs))) if runs else "no run", labels=labels, failed=failed,
-                 missing=missing, model=model, usage=usage if runs else None, latencies=latencies,
+                 missing=missing, model=model, usage=usage if runs else None, latencies=latencies, untold=untold,
                  answered_at=(min(times), max(times)) if times else None,
                  fits=fits if any(f is not None for f in fits) else None)
 
@@ -150,7 +152,7 @@ def sheet_rater(path: Path, sheet: FilledSheet, name: str | None = None, *, loca
     a row that has a label)."""
     copy = read_sheet(path, meta=sheet.meta)
     labels, failed, missing, hashes, models = [], 0, 0, set(), set()
-    usage, latencies, has_tokens, fits = [], [], False, []
+    usage, latencies, has_tokens, fits, untold = [], [], False, [], 0
     has_fit = any("fit" in r.extra for r in copy.rows)
     for r in copy.rows:
         status = (r.extra.get("status") or "").strip().lower()
@@ -174,6 +176,7 @@ def sheet_rater(path: Path, sheet: FilledSheet, name: str | None = None, *, loca
                 missing += 1
         else:
             labels.append(r.label)
+            untold += i is None and o is None
             fits.append(_count(r.extra.get("fit"), "fit", path, r.row, top=100) if has_fit else None)
     if len(hashes) > 1:
         raise LabelSheetError(f"{Path(path).name} mixes answers from {len(hashes)} prompts; score one prompt per file")
@@ -183,7 +186,7 @@ def sheet_rater(path: Path, sheet: FilledSheet, name: str | None = None, *, loca
     return Rater(name=name or Path(path).stem, kind="sheet", local=local, prompt_hash=next(iter(hashes), None),
                  source=f"{Path(path).name} (sha256 {copy.sha256[:16]})", labels=labels, failed=failed, missing=missing,
                  model=next(iter(models), None), usage=usage if has_tokens else None, latencies=latencies,
-                 written_at=Path(path).stat().st_mtime, fits=fits if has_fit else None)
+                 written_at=Path(path).stat().st_mtime, fits=fits if has_fit else None, untold=untold)
 
 
 # --- list prices -----------------------------------------------------------------------------------
@@ -199,6 +202,7 @@ def load_prices(path: Path) -> dict:
     if not isinstance(facts, dict) or not isinstance(facts.get("providers"), dict):
         raise ValueError(f"{path.name} has no \"providers\" object; pass a file from `ninshubur export provider-facts`")
     index: dict[str, dict] = {}
+    shared: set[str] = set()  # short names that two differently priced models go by: they name neither
     for prov, pdata in facts["providers"].items():
         pdata = pdata if isinstance(pdata, dict) else {}
         sources = pdata.get("sources") if isinstance(pdata.get("sources"), dict) else {}
@@ -216,10 +220,15 @@ def load_prices(path: Path) -> dict:
                     raise ValueError(f"{path.name}: models[{key!r}].price.{what} is {v!r}, not a number of 0 or more")
             pricing = sources.get("pricing") if isinstance(sources.get("pricing"), dict) else {}
             entry = {"key": key, "provider": prov, "price": price, "source": pricing.get("url")}
-            for alias in {key, key.rsplit("/", 1)[-1], m.get("apiId")} - {None, ""}:
-                index[alias] = entry
+            for alias in {key.rsplit("/", 1)[-1], m.get("apiId")} - {None, "", key}:
+                if index.setdefault(alias, entry)["price"] != price:
+                    shared.add(alias)
+            index[key] = entry
+    for alias in shared:
+        if index[alias]["key"] != alias:  # a model whose full key it is keeps it
+            del index[alias]
     return {"file": path.name, "sha256": hashlib.sha256(raw).hexdigest(), "generatedAt": facts.get("generatedAt"),
-            "models": index}
+            "models": index, "shared": shared}
 
 
 def list_cost(rater: Rater, s: dict, prices: dict) -> dict:
@@ -235,7 +244,10 @@ def list_cost(rater: Rater, s: dict, prices: dict) -> dict:
         return {**none, "note": "no token counts recorded"}
     entry = prices["models"].get(rater.model or rater.name)
     if entry is None:
-        return {**none, "note": f"model {rater.model or rater.name!r} has no price in {prices['file']}"}
+        name = rater.model or rater.name
+        if name in prices.get("shared", ()):
+            return {**none, "note": f"two prices in {prices['file']} go by {name!r}; write the model as provider/name"}
+        return {**none, "note": f"model {name!r} has no price in {prices['file']}"}
     price, usd, long_rows = entry["price"], 0.0, 0
     lc = price.get("longContext")
     for i, o in rater.usage:
@@ -243,7 +255,11 @@ def list_cost(rater: Rater, s: dict, prices: dict) -> dict:
         if lc and i > lc["threshold"]:
             rate, long_rows = lc, long_rows + 1
         usd += i * rate["input"] / 1e6 + o * rate["output"] / 1e6
-    return {"basis": "list price", "model": entry["key"], "price": price, "long_context_rows": long_rows, **per(usd)}
+    out = {"basis": "list price", "model": entry["key"], "price": price, "long_context_rows": long_rows, **per(usd)}
+    if rater.untold:  # the sum of the counted rows, divided by every answer, would be too low
+        out |= {"per_company": None, "per_true_yes": None,
+                "note": f"token counts on {s['answered'] - rater.untold} of {s['answered']} answered rows, so no cost per company"}
+    return out
 
 
 def ranking(truth: list[str], fits: list[int | None], positive: str, *, reps: int = S.REPS, seed: int = S.SEED) -> dict:
@@ -315,6 +331,10 @@ def verdicts(truth: list[str], raters: list[Rater], scores: list[dict], *, reps:
                         "margin": MARGIN, "max_failed": MAX_FAILED, "result": "non-inferior" if ok else "not shown non-inferior"}
 
 
+def _column(rater: Rater) -> str:
+    return rater.name + (f" [{rater.prompt_hash}]" if rater.prompt_hash else "")
+
+
 def evaluate(sheet: FilledSheet, raters: list[Rater], *, reps: int = S.REPS, seed: int = S.SEED, now: float | None = None,
              prices: dict | None = None) -> dict:
     """The report. ``prices``, from ``load_prices``, adds each rater's list-price cost and the file it came from."""
@@ -322,6 +342,14 @@ def evaluate(sheet: FilledSheet, raters: list[Rater], *, reps: int = S.REPS, see
     if blank:
         raise LabelSheetError(f"{sheet.path.name}: {len(blank)} row(s) have no label yet ({', '.join(map(str, blank[:10]))}"
                               f"{' ...' if len(blank) > 10 else ''}); label every row before evaluating")
+    taken: set[str] = set()
+    for x in raters:  # a rater's name is its column in the report's rows, beside these three
+        if x.name in ("row", "subject", "truth"):
+            raise LabelSheetError(f'a rater can\'t be called "{x.name}": the report uses that name itself; name it with --rater FILE=NAME')
+        key = _column(x)
+        if key in taken:
+            raise LabelSheetError(f'two raters are called "{x.name}"; give each its own name with --rater FILE=NAME')
+        taken.add(key)
     truth = [r.label for r in sheet.rows]
     commonest, top = Counter(truth).most_common(1)[0]
     scores = [score(truth, r, sheet.labels, sheet.positive, reps=reps, seed=seed) for r in raters]
@@ -341,8 +369,7 @@ def evaluate(sheet: FilledSheet, raters: list[Rater], *, reps: int = S.REPS, see
                    "top_fraction": TOP_FRACTION},
         "baseline": {"label": commonest, "agree": top, "agreement": top / len(truth), "agreement_ci": S.wilson(top, len(truth))},
         "raters": scores,
-        "rows": [{"row": r.row, "subject": r.subject.name, "truth": r.label, **{x.name + (f" [{x.prompt_hash}]" if x.prompt_hash else ""):
-                  x.labels[i] for x in raters}} for i, r in enumerate(sheet.rows)],
+        "rows": [{"row": r.row, "subject": r.subject.name, "truth": r.label, **{_column(x): x.labels[i] for x in raters}} for i, r in enumerate(sheet.rows)],
     }
     if prices is not None:
         rep["prices"] = {"file": prices["file"], "sha256": prices["sha256"], "generatedAt": prices["generatedAt"],
@@ -359,11 +386,11 @@ def _pct(x: float | None) -> str:
 
 def _ci(ci) -> str:
     lo, hi = ci
-    return f"{lo:.2f}–{hi:.2f}"
+    return "–" if math.isnan(lo) or math.isnan(hi) else f"{lo:.2f}–{hi:.2f}"
 
 
 def _point_ci(point: float | None, ci) -> str:
-    if point is None:
+    if point is None or math.isnan(point):
         return "–"
     lo, hi = ci
     return f"{point:.2f}" + ("" if math.isnan(lo) or math.isnan(hi) else f" ({lo:.2f}–{hi:.2f})")
@@ -396,7 +423,7 @@ def render_markdown(rep: dict) -> str:
         lost = s["failed"] + s["missing"]
         out.append(f"| {s['rater']} | {_prompt(s['prompt_hash'], sh['prompt_hash'])} | {s['answered']}/{s['n']}"
                    + (f" ({lost} without a usable answer)" if lost else "") + " | "
-                   f"{s['agree']} ({_ci(s['agreement_ci'])}) | {s['kappa']:.2f} ({_ci(s['kappa_ci'])}) | "
+                   f"{s['agree']} ({_ci(s['agreement_ci'])}) | {_point_ci(s['kappa'], s['kappa_ci'])} | "
                    f"{_point_ci(s['positive_f1'], s['positive_f1_ci'])} | {_pct(s['positive_precision'])} / {_pct(s['positive_recall'])} | "
                    f"{s['mcnemar_p']:.3f} | {verdict} |")
     m = rep["method"]
@@ -440,9 +467,12 @@ def render_markdown(rep: dict) -> str:
                     "cost at the published prices on that date, not what was paid. Per company assessed is the cost over "
                     f"answered rows; per true \"{sh['positive']}\" is over rows where the rater and the person both said "
                     f"\"{sh['positive']}\". Local models: 0 at list price; electricity isn't counted."]
-        notes = [f"{s['rater']}: {s['cost']['note']}" for s in rep["raters"] if not s["local"] and s["cost"].get("note")]
+        noted = [s for s in rep["raters"] if not s["local"] and s["cost"].get("note")]
+        notes = [f"{s['rater']}: {s['cost']['note']}" for s in noted if s["cost"]["usd"] is None]
         if notes:
             out += ["", "No cost for " + "; ".join(notes) + "."]
+        out += [f"\n{s['rater']}: {s['cost']['note']}. Its list-price cost is that of the rows with counts." for s in noted
+                if s["cost"]["usd"] is not None]
     else:
         out += ["", "Cost: not computed; pass `--prices` with a provider-facts file (`ninshubur export provider-facts`)."]
     if not sh["totals_recorded"]:
@@ -469,5 +499,14 @@ def report_paths(home: Path, rep: dict) -> tuple[Path, Path]:
     return home / "feeds" / f"{stem}.md", home / "feeds" / f"{stem}.json"
 
 
+def _finite(v):
+    """``v`` with every NaN and infinity as None: JSON has no word for them."""
+    if isinstance(v, dict):
+        return {k: _finite(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_finite(x) for x in v]
+    return None if isinstance(v, float) and not math.isfinite(v) else v
+
+
 def to_json(rep: dict) -> str:
-    return json.dumps(rep, indent=2, ensure_ascii=False, default=list) + "\n"
+    return json.dumps(_finite(rep), indent=2, ensure_ascii=False, default=list, allow_nan=False) + "\n"

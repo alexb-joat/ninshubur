@@ -107,7 +107,9 @@ def test_with_the_switch_off_the_page_is_read_exactly_as_before(home, policy):
     e.fr.offer("https://fund.harlow.example/", order_id="grant-calls")
     sb = Asked()
     rep, got = go(e, sb, OrderRead.of(the_order("off")))
-    assert "recipe" not in sb.hows[0] and sb.hows[0] == the_order("off").how
+    own = the_order("off").how  # sent as the order has it, with its date and number fields named (``extract.sent_how``)
+    numbers = [n for n, f in the_order("off").fields.items() if f["type"] in ("int", "float")]
+    assert "recipe" not in sb.hows[0] and sb.hows[0] == {**own, "structured": {**own["structured"], "dates": ["deadline"], "numbers": numbers}}
     assert got == [] and rep.lines[0].code == NO_STRUCTURED
 
 

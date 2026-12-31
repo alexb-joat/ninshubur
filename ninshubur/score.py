@@ -53,6 +53,7 @@ from . import heartbeat, stopcodes, uptime
 from .db import connect_readonly
 from .explorer.handoff import KEEP_DAYS as RECORD_KEEP_DAYS
 from .explorer.store import DB_NAME as EXPLORER_DB
+from .home import not_utf8
 from .logs import read_jsonl
 from .stats import wilson
 
@@ -272,16 +273,19 @@ def _waiting(fr: _Db, now: float) -> dict:
 
 def _held(fr: _Db, since: float) -> dict[str, dict]:
     """URLs dropped because their site was stopped in the window (a stop drops the site's queue), by the code of the stop
-    reason. Only ``dropped`` rows: a ``queued`` one is already in "URLs waiting". ``returns`` marks an environment stop,
-    whose URLs go back to the queue when the site reopens (``stopcodes._reopen``): delayed, not lost."""
+    reason. Only ``dropped`` rows: a ``queued`` one is already in "URLs waiting". An environment stop
+    may give them back to the queue (``stopcodes._reopen``): delayed, not lost. ``back`` counts those:
+    a site whose probes got no answer reopens only when the last one met a transport fault (``stopcodes.resume_sites``)."""
     out: dict[str, dict] = {}
     for reason, urls, sites in _all(fr, "SELECT s.status_reason, COUNT(f.url), COUNT(DISTINCT s.site) FROM explorer_sites s "
                                         "LEFT JOIN explorer_frontier f ON f.site=s.site AND f.status='dropped' "
                                         "WHERE s.status != 'open' AND COALESCE(s.status_at, 0) >= ? GROUP BY s.status_reason", (since,)):
         code = stopcodes.code_of(reason) or "unknown"
-        d = out.setdefault(code, {"urls": 0, "sites": 0, "returns": _class_of(code)[0] == stopcodes.ENVIRONMENT})
+        d = out.setdefault(code, {"urls": 0, "sites": 0, "back": 0})
         d["urls"] += urls
         d["sites"] += sites
+        if _class_of(code)[0] == stopcodes.ENVIRONMENT and (code != "probe_no_answer" or stopcodes.cause_of(reason) in stopcodes.ENV_CAUSES):
+            d["back"] += urls
     return out
 
 
@@ -310,16 +314,22 @@ def _lost_cycles(lost: list[tuple[dict, float]], fetch_times: list[float] | None
     return out
 
 
+def _away(beats: list[dict], now: float) -> dict[str, list[tuple[float, float]]]:
+    """What the beats excuse for each stream (``heartbeat.excused``). The explorer's holds all of it: the daemon's, and the hours
+    before its own offline runs."""
+    return {who: heartbeat.excused(beats, now, who) for who in heartbeat.WHO}
+
+
 def _day_uptime(beats: list[dict], a: float, b: float, now: float | None = None,
-                away: list[tuple[float, float]] | None = None) -> tuple[dict, float]:
+                away: dict[str, list[tuple[float, float]]] | None = None) -> tuple[dict, float]:
     """Uptime of [a, b) by stream, and the excused hours in it. ``beats`` (oldest first) reach from before ``a`` up to
     ``now`` (default ``b``), also past ``b``: only the beat after a night says that the machine was off or asleep in it.
-    ``away`` is ``heartbeat.excused`` of them, when the caller has it. The cycles missed between two beats are lost in the
+    ``away`` is ``_away`` of them, when the caller has it. The cycles missed between two beats are lost in the
     span they fell due in (``uptime.lost_within``), so days add up to their window. A stream with no beat before ``a``
     counts from its first beat in the span and says so (``since``); one with no beat and no lost cycle in it is left out."""
     now = b if now is None else now
     beats = [x for x in beats if x["at"] <= now]
-    away = heartbeat.excused(beats, now) if away is None else away
+    away = _away(beats, now) if away is None else away
     out: dict[str, dict] = {}
     for who in heartbeat.WHO:
         mine = [x for x in beats if x["who"] == who]
@@ -329,7 +339,7 @@ def _day_uptime(beats: list[dict], a: float, b: float, now: float | None = None,
         inside = [x for x in mine if a <= x["at"] < b]
         for x in inside:
             count[uptime.kind_of(x)] += 1
-        gaps = sum(uptime.lost_within(away, x, after, now, a, b) for x, after in zip(mine, [*mine[1:], None], strict=True))
+        gaps = sum(uptime.lost_within(away[who], x, after, now, a, b) for x, after in zip(mine, [*mine[1:], None], strict=True))
         if not inside and not gaps:
             continue
         lost = count["lost"] + gaps
@@ -338,7 +348,7 @@ def _day_uptime(beats: list[dict], a: float, b: float, now: float | None = None,
         out[who] = {"share": count["worked"] / n if n else None, "n": n, "worked": count["worked"], "lost": lost,
                     "since": first["at"] if first["at"] > a + float(first["period_s"]) else None}
     start = max(a, beats[0]["at"]) if beats else b
-    return out, sum(max(0.0, min(z, b, now) - max(s, start)) for s, z in away) / 3600
+    return out, sum(max(0.0, min(z, b, now) - max(s, start)) for s, z in away["explorer"]) / 3600
 
 
 def _budget(home: Path) -> int:
@@ -362,10 +372,10 @@ def read_beats(home: Path, a: float, now: float) -> list[dict]:
 
 def measure(home: Path, a: float, b: float, now: float, *, days: float, beats: list[dict] | None = None,
             point_in_time: bool = False, record_at: list[float] | None = None,
-            away: list[tuple[float, float]] | None = None) -> dict:
+            away: dict[str, list[tuple[float, float]]] | None = None) -> dict:
     """The score of the span ``a`` to ``b`` (``b`` at most ``now``). ``point_in_time`` adds what is only known as of now.
     ``beats`` reach back before ``a`` and on to ``now`` (``read_beats``); ``record_at`` is ``record_times(home)`` and ``away``
-    is ``heartbeat.excused`` of the beats, each worked out once. Raises ``Unreadable`` for a database it cannot read."""
+    is ``_away`` of the beats, each worked out once. Raises ``Unreadable`` for a database it cannot read."""
     b = min(b, now + 1e-6)
     kept = records_from(now)
     beats = read_beats(home, a, now) if beats is None else beats
@@ -426,7 +436,7 @@ def stored(home: Path) -> dict[str, dict]:
 
 
 def daily_row(home: Path, day: str, now: float, beats: list[dict] | None = None, *, current: bool = False,
-              record_at: list[float] | None = None, away: list[tuple[float, float]] | None = None) -> dict:
+              record_at: list[float] | None = None, away: dict[str, list[tuple[float, float]]] | None = None) -> dict:
     a = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC).timestamp()
     m = measure(home, a, a + DAY, now, days=1, beats=beats, point_in_time=current, record_at=record_at, away=away)
     return {"day": day, "partial": now < a + DAY, **{k: v for k, v in m.items() if k not in ("from", "to", "days", "span_days")}}
@@ -480,14 +490,55 @@ def _write_whole(path: Path, text: str) -> None:
         raise
 
 
+class HistoryUnreadable(Exception):
+    """The stored rows are in another encoding; the message says what is wrong and the way out."""
+
+
+def _read_whole(path: Path) -> bytes:
+    """The file's bytes, none when there is no file; tried again as in ``_replace`` while Windows refuses to open a file that
+    another writer is replacing."""
+    for left in range(REPLACE_TRIES - 1, -1, -1):
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:
+            return b""
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.02)
+    return b""
+
+
+def _history(path: Path) -> dict[str, dict]:
+    """``stored`` for the writer, which keeps only what it read. So a file that cannot be read, is not plain UTF-8, or in
+    which no line is a row, raises instead of reading as empty; a line that was cut off is still skipped."""
+    data = _read_whole(path)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise HistoryUnreadable(not_utf8(e)) from None
+    if text.startswith("\ufeff"):
+        raise HistoryUnreadable("it starts with a byte order mark. Save the file again as UTF-8 without one")
+    rows = {}
+    for line in text.split("\n"):
+        with contextlib.suppress(ValueError):
+            r = json.loads(line)
+            if isinstance(r, dict) and isinstance(r.get("day"), str):
+                rows[r["day"]] = r
+    if text.strip() and not rows:
+        raise HistoryUnreadable("no line of it can be read. Save the file again as UTF-8, or move it away")
+    return rows
+
+
 def store_today(home: Path, now: float) -> dict:
     """Write (or replace) today's row: one row a day, whatever the number of runs. A database that cannot be read raises
-    before anything is written, so the row that is there stays."""
+    before anything is written, so the row that is there stays. Raises OSError or HistoryUnreadable when the stored rows are
+    there and cannot be read: writing then would replace them with this one."""
     row = daily_row(home, day_of(now), now, current=True)
     row["at"] = now
     path = store_path(home)
     with _locked(path):
-        rows = stored(home)
+        rows = _history(path)
         rows[row["day"]] = row
         keep = [rows[d] for d in sorted(rows)][-KEEP_ROWS:]
         _write_whole(path, "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in keep))
@@ -503,7 +554,7 @@ def summary(home: Path, now: float, days: int) -> dict:
     names = window_days(now, days)
     a = datetime.strptime(names[0], "%Y-%m-%d").replace(tzinfo=UTC).timestamp()
     beats = read_beats(home, a, now)
-    away = heartbeat.excused(beats, now)
+    away = _away(beats, now)
     record_at = record_times(home)
     whole = measure(home, a, now, now, days=days, beats=beats, point_in_time=True, record_at=record_at, away=away)
     old = stored(home)
@@ -529,7 +580,7 @@ def losses(home: Path, now: float, days: int, s: dict | None = None) -> dict:
         return causes.setdefault((stream, cause), {
             "cause": cause, "stream": stream, "class": klass, "where": where, "requests_lost": 0, "requests": 0,
             "share": None, "lo": None, "hi": None, "cycles_lost": 0, "cycles_lost_before_a_request": 0, "cycles": 0,
-            "urls_held": 0, "sites_held": 0, "urls_return": False, "cost": 0})
+            "urls_held": 0, "sites_held": 0, "urls_back": 0, "urls_return": False, "cost": 0})
 
     for x in s["losses"]:
         e = entry(x["stream"], x["cause"])
@@ -545,12 +596,13 @@ def losses(home: Path, now: float, days: int, s: dict | None = None) -> dict:
     if silent > 0:  # a stretch with no beat (not a stop code): no run, so no request either
         entry("explorer", "no_heartbeat").update(cycles_lost=silent, cycles_lost_before_a_request=silent, cycles=cycles_n)
     for code, h in s["held"].items():
-        entry("explorer", code).update(urls_held=h["urls"], sites_held=h["sites"], urls_return=h.get("returns", False))
+        entry("explorer", code).update(urls_held=h["urls"], sites_held=h["sites"], urls_back=h["back"],
+                                       urls_return=h["urls"] > 0 and h["back"] == h["urls"])
     out = []
     for e in causes.values():
         # a run whose requests failed is already in requests_lost; URLs an environment stop gives back are delayed, not lost
         e["cost"] = (e["requests_lost"] + e["cycles_lost_before_a_request"] * PAGES_PER_RUN
-                     + (0 if e["urls_return"] else e["urls_held"]))
+                     + e["urls_held"] - e["urls_back"])
         if e["cycles_lost"] and e["cycles"]:
             e["cycle_share"] = _interval(e["cycles_lost"], e["cycles"])
         if e["cost"] > 0 or e["cycles_lost"] or e["urls_held"]:  # a cause that cost nothing new still shows, last
@@ -597,7 +649,7 @@ def offline_text(n: int) -> str:
 def lines(s: dict) -> list[str]:
     days = s["days"]
     out = [f"score, last {days} day{'s' if days != 1 else ''} ({s['day_names'][0]} to {s['day_names'][-1]}, UTC), counts with their n"]
-    out.append(f"  pages read        {s['pages']:,} in {days} days ({s['pages'] / days:.1f} a day; the timer's ceiling is "
+    out.append(f"  pages read        {s['pages']:,} in {_plural(days, 'day')} ({s['pages'] / days:.1f} a day; the timer's ceiling is "
                f"{s['pages_budget'] // days} a day)")
     out.append(f"  days worked       {s['days_worked']} of {days} (days with at least one page read)")
     out.append(f"  bytes read        {s['bytes']:,} of {s['bytes_budget']:,} budgeted for the window")
@@ -619,7 +671,7 @@ def lines(s: dict) -> list[str]:
                + (f"{rp:.1f} per 100 pages (n={s['records_pages']:,} pages)" if rp is not None else "no pages, so no rate (n=0)"))
     d = s["publication_to_stored"]
     out.append("  publication to stored  " + (f"median {age_text(d['median_s'])} (n={d['n']:,}, {d['left_out']} left out: published after first seen)"
-                                              if d["n"] else f"not recorded: no explorer item with a publication time (n=0, {d['left_out']} left out)"))
+                                              if d["n"] else f"not recorded: no explorer item with a usable publication time (n=0, {d['left_out']} left out)"))
     for who in heartbeat.WHO:
         u = s["uptime"].get(who)
         out.append(f"  uptime {who:<9} " + (f"{u['share'] * 100:.1f}% worked {u['worked']} of {u['n']} due cycles (n={u['n']})"
@@ -658,7 +710,10 @@ def run_text(e: dict) -> str:
 
 def held_text(e: dict) -> str:
     out = f"{_plural(e['urls_held'], 'URL')} dropped on {_plural(e['sites_held'], 'site')}"
-    return out + (" (they return when the site reopens; not in the cost)" if e.get("urls_return") else "")
+    if e.get("urls_return"):
+        return out + " (they return when the site reopens; not in the cost)"
+    back = e.get("urls_back", 0)
+    return out + (f" ({back:,} of them return when their site reopens; those are not in the cost)" if back else "")
 
 
 def loss_lines(rep: dict) -> list[str]:

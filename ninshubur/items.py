@@ -14,7 +14,12 @@ DATE_KINDS = frozenset({
 ITEM_KINDS = frozenset({
     "event", "thread", "service_request", "discovery", "hiring", "incident", "status_component",
     "pain", "tooling", "news", "social", "market_model", "deprecation", "person", "company", "prospect_page",
+    "drug_label", "drug_recall",
 })
+
+
+# Shown in the source's own words only: no model embeds, scores or writes about these.
+NO_MODEL_KINDS = ("drug_label", "drug_recall")
 
 
 def item_uid(source: str, canonical_id: str) -> str:
@@ -64,6 +69,7 @@ class Item:
     taint_codes: tuple[str, ...] = ()
     taint_severity: str | None = None  # None | medium | high
     tier: int | None = None  # overrides the source tier (e.g. HN comments are Tier 3 under a Tier 2 source)
+    was: str | None = None  # the uid an earlier version gave this record; not stored
 
 
 def apply_taint(item: Item, row: dict) -> Item:

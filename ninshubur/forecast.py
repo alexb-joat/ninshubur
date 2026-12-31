@@ -6,8 +6,9 @@
   the pages the explorer read on the order's sites (on all its pages where those sites have none); the explorer's capacity (20
   pages a run times the runs it made a calendar day, from the heartbeat, sleep included, refused runs left out); and what the
   order's sites give in that many runs, with the other running orders beside it. That last one is played through with the
-  explorer's own planner and trial ladder (``planned_pages``) over the pages that wait now, oldest first, so an older order's pages
-  on the same site come before this one's. It is the first day's number; ``later`` is the same with every open site admitted.
+  explorer's own planner and trial ladder (``planned_pages``) over the pages that wait now, the running orders taking turns for the
+  places of a run; on a site they share, an older order's pages may come before this one's. It is the first day's number; ``later`` is the
+  same with every open site admitted.
   A limit with no data behind it is left out of the minimum and says so. Runs counted over less than a day, mostly refused, or
   not measured at all make the number "a guess"; so does another running order on one of its sites (what each finds there is not
   known), and an order that has only search words.
@@ -192,6 +193,8 @@ class _Plan:
     """The explorer's planner over pages in memory: the frontier's own ``next_batch`` and ``record``, without the folder a
     ``Frontier`` makes. ``record`` counts every page as useful, so with ``no_yield_pages`` at 1 or more it stops no site."""
     next_batch, record, _site = Frontier.next_batch, Frontier.record, Frontier._site
+    queued_orders, _count_read = Frontier.queued_orders, Frontier._count_read
+    held_hosts = staticmethod(tuple)  # a forecast sends nothing, so no host is held
 
     def __init__(self, conn: sqlite3.Connection, limits: Limits, now: float):
         self.conn, self.limits, self.now, self.log = conn, replace(limits, no_yield_pages=max(1, limits.no_yield_pages)), lambda: now, _NoLog()
@@ -446,14 +449,15 @@ def usage(order: Order, home: Path, now: float) -> Usage:
     day = now - now % DAY
     conn = _open(home)
     try:
-        pages = (_rows(conn, "SELECT COUNT(*) FROM explorer_frontier WHERE order_id=? AND fetched_at>=?",   # as the quota counts them
-                       (order.id, day)) or [(0,)])[0][0]
+        count = "SELECT COUNT(*){} FROM explorer_frontier WHERE order_id=? AND fetched_at>=?"   # as the quota counts them
+        pages = (_rows(conn, count.format(" + COALESCE(SUM(earlier_today), 0)"), (order.id, day))
+                 or _rows(conn, count.format(""), (order.id, day)) or [(0,)])[0][0]   # the second: a database from before the column
     finally:
         if conn is not None:
             conn.close()
     recs = orders.record_lines(home, order.id)
     timed = [r for r in recs if isinstance(r.get("found_at"), (int, float))]
-    return Usage(pages, orders.different(recs), orders.different([r for r in timed if r["found_at"] >= day]),
+    return Usage(pages, orders.different(recs, order), orders.different([r for r in timed if r["found_at"] >= day], order),
                  max((float(r["found_at"]) for r in timed), default=None))
 
 

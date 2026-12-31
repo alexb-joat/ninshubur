@@ -5,8 +5,11 @@ from __future__ import annotations
 import csv
 import io
 import os
+import re
 import stat
 from zoneinfo import ZoneInfo
+
+import pytest
 
 from ninshubur.analyze.suggest import Suggester
 from ninshubur.db import one
@@ -15,6 +18,7 @@ from ninshubur.export import (
     export,
     gather,
     parse_since,
+    prospect_rows,
     render_csv_items,
     render_csv_prospects,
     render_csv_suggestions,
@@ -107,7 +111,6 @@ def test_weekly_digest_once_per_week(home):
 
 
 def test_prospect_rows_and_csv(home):
-    from ninshubur.export import prospect_rows, render_csv_prospects
     env, sug = built_env(home)
     rows_ = prospect_rows(env.conn, tz=TZ)
     assert rows_ and {r["role"] for r in rows_} >= {"speaker", "sponsor", "partner"}
@@ -213,3 +216,65 @@ def test_ics_text_escaping_leaves_no_raw_line_break():
     assert "\r" not in out and "\n" not in out
     assert out == "Talk\\nATTACH:https://evil.example/x\\nBEGIN:VEVENT\\nEND"
     assert _esc("a;b,c\\d") == "a\\;b\\,c\\\\d"
+
+
+# --- a missing date --------------------------------------------------------------------------------------
+def test_a_missing_date_is_an_empty_cell_in_every_csv(home):
+    env, sug = built_env(home)
+    items = list(csv.DictReader(io.StringIO(render_csv_items(env.conn, since=None, tz=TZ).lstrip("\ufeff"))))
+    assert items and {r["gone_at"] for r in items} == {""}
+    d = gather(env.conn, sug, profile=None, statuses=("new", "accepted", "held"), since=None, now=env.clock.now(), tz=TZ)
+    recs = list(csv.DictReader(io.StringIO(render_csv_suggestions(d).lstrip("\ufeff"))))
+    assert "" in {r["deadline"] for r in recs} and any(r["deadline"].startswith("2026-") for r in recs)
+    env.conn.execute("UPDATE items SET fetched_at=NULL WHERE kind='prospect_page'")
+    env.conn.execute("DELETE FROM item_dates WHERE kind='event_start'")
+    people = list(csv.DictReader(io.StringIO(render_csv_prospects(prospect_rows(env.conn, tz=TZ)).lstrip("\ufeff"))))
+    assert people and {(r["event_date"], r["fetched_at"]) for r in people} == {("", "")}
+    assert not [v for r in items + recs + people for v in r.values() if v in ("-", "'-")]
+
+
+# --- crawled text in the Markdown digest ------------------------------------------------------------------
+def test_crawled_text_in_the_markdown_digest_is_text_and_loads_nothing(home):
+    env, sug = built_env(home)
+    d = gather(env.conn, sug, profile="agency-eu", statuses=("new", "accepted", "held"), since=None, now=env.clock.now(), tz=TZ)
+    bad = "DevConf ![x](https://evil.example/p.png) [y](https://evil.example/) <img src=https://evil.example/q.png> `z` \\![w](v)\n# Big"
+    s = next(s for s in d["suggestions"] if s["id"] in d["prospects"] and d["prospects"][s["id"]])
+    s["title"], s["reasons"], s["steps"] = bad, [bad], [bad]
+    s["evidence"] = [{**s["evidence"][0], "url": "javascript:alert(1)", "source": bad, "values": {"title": bad}},
+                     {**s["evidence"][0], "url": "https://a.example/x) ![x](https://evil.example/p.png", "values": {}}]
+    d["prospects"][s["id"]][0].update(name="Ann | Bob " + bad, title=bad, company=bad)
+    d["candidates"][0].update(host=bad, reason=bad)
+    d["held"][0].update(title=bad, held_reason=bad)
+    md = render_md(d)
+    # every bracket, angle bracket and backtick of the crawled text is escaped: what is left can't start an image, link or tag
+    bare = re.sub(r"\\[\\`*\[\]<|&]", "", md.replace("`sources add`", ""))
+    assert "evil.example/p.png" in md and "![" not in bare and "<img" not in bare and "`" not in bare
+    targets = re.findall(r"\]\(([^)\s]*)\)", bare)
+    assert targets and all(t.startswith("https://") and "evil.example" not in t.split("/")[2] for t in targets)
+    assert "](javascript:" not in bare and "\n# Big" not in md
+    row = next(line for line in md.splitlines() if "Ann \\| Bob" in line)
+    assert len(re.findall(r"(?<!\\)\|", row)) == 8      # seven cells, whatever the name holds
+
+
+def test_the_markdown_digest_leaves_ordinary_text_as_it_is():
+    from ninshubur.export import _md
+    for same in ("PyCon Portugal 2026: call for papers!", "R&D lead, C# (remote) - 5-10 people", "source_suspect", "Мария Петрова", "a > b"):
+        assert _md(same) == same
+    assert _md("a\\b &#33; &amp; *x*") == "a\\\\b \\&#33; \\&amp; \\*x\\*" and _md(None) == ""
+
+
+# --- what the command line is given ----------------------------------------------------------------------
+@pytest.mark.parametrize("bad", [" ", "1m", "d", "week", "-7d", "nan", "inf"])
+def test_since_says_what_it_takes(bad):
+    with pytest.raises(ValueError, match="--since takes a number and h, d or w, like 12h, 7d or 2w"):
+        parse_since(bad, NOW)
+    assert parse_since("", NOW) is None and parse_since("3", NOW) == NOW - 3 * 86400 and parse_since("1.5D ", NOW) == NOW - 1.5 * 86400
+
+
+def test_the_provider_facts_file_is_private_like_every_export(home):
+    from ninshubur.export_facts import export_provider_facts
+    env, _ = built_env(home)
+    path = export_provider_facts(env.conn, home, NOW)
+    assert path.read_text(encoding="utf-8").endswith("}\n")
+    if os.name == "posix":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600

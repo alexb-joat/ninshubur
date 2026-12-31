@@ -541,6 +541,11 @@ def _write(home, out: Outcome, p, new: bytes | None, keep: bytes | None, rec: di
     return out
 
 
+def _same_slot(home, recipe: Recipe) -> list[str]:
+    """The ids of the other stored recipes that read the order, site and shape ``recipe`` reads."""
+    return [r.id for r in load_all(home) if r.id != recipe.id and (r.order, r.site, r.shape) == (recipe.order, recipe.site, recipe.shape)]
+
+
 def apply(recipe: Recipe, *, home=None, now: float, verb: str = "import", write: bool = True) -> Outcome:
     """Store ``recipe`` as the current recipe of its id. Refused when its version is not above the stored one, or another stored
     recipe already reads the same order, site and shape. With ``write`` False, only says what it would write."""
@@ -557,10 +562,9 @@ def apply(recipe: Recipe, *, home=None, now: float, verb: str = "import", write:
                 return out
             if old is not None and recipe.version <= old.version:
                 out.refusals.append(f"version {recipe.version} is not above the current version {old.version}; raise it to import a change")
-            for other in load_all(home):
-                if other.id != recipe.id and (other.order, other.site, other.shape) == (recipe.order, recipe.site, recipe.shape):
-                    out.refusals.append(f"{other.id} already reads {recipe.order} on {recipe.site}, shape {recipe.shape}; retire it "
-                                        f"first, or import this as a new version of {other.id}")
+            for other in _same_slot(home, recipe):
+                out.refusals.append(f"{other} already reads {recipe.order} on {recipe.site}, shape {recipe.shape}; retire it "
+                                    f"first, or import this as a new version of {other}")
             new = render(recipe)
             out.before, out.after = _sha(raw), _sha(new)
             if out.refusals or not write:
@@ -627,6 +631,11 @@ def undo(change: int | None = None, *, home=None, now: float, write: bool = True
                 return out
             out.path, out.before = p, _sha(raw)
             if out.before != (target.get("after") or ""):
+                newer = next((r for r in reversed(pending) if r["id"] > target["id"] and r.get("recipe") == target.get("recipe")), None)
+                if newer and out.before == (newer.get("after") or ""):  # not by hand: a later change that can be undone first
+                    out.refusals.append(f"change #{target['id']} is no longer the last one of {p.name} (#{newer['id']} is); undo "
+                                        f"#{newer['id']} first")
+                    return out
                 out.refusals.append(f"{p.name} changed since change #{target['id']} (by hand or by another tool), so it is not put back")
                 return out
             keep: bytes | None = None
@@ -639,6 +648,15 @@ def undo(change: int | None = None, *, home=None, now: float, write: bool = True
                 if _sha(keep) != target["before"]:
                     out.refusals.append(f"the backup of change #{target['id']} does not match its logged hash; nothing is put back")
                     return out
+            try:
+                back = parse(keep.decode("utf-8")) if keep is not None else None
+            except (RecipeError, UnicodeDecodeError):
+                back = None  # it did not load before either, so it takes no other recipe's place
+            for other in _same_slot(home, back) if back else ():
+                out.refusals.append(f"{other} already reads {back.order} on {back.site}, shape {back.shape}; retire it first, "
+                                    f"then `ninshubur recipe undo {target['id']}`")
+            if out.refusals:
+                return out
             out.after = target.get("before") or ""
             if not write:
                 return out

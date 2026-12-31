@@ -48,7 +48,7 @@ def test_a_frontier_made_before_orders_keeps_every_row_and_gains_a_null_order_id
     f = Frontier(conn, policy, home, now=lambda: NOW)  # opening it migrates
     after = [tuple(r) for r in f.conn.execute("SELECT * FROM explorer_frontier ORDER BY url")]
     assert "order_id" in columns(conn, "explorer_frontier")
-    assert [row[:-1] for row in after] == before == sorted(old) and {row[-1] for row in after} == {None}
+    assert [row[:11] for row in after] == before == sorted(old) and {row[11] for row in after} == {None}   # the new columns follow
     Frontier(conn, policy, home, now=lambda: NOW)  # a second open changes nothing
     assert [tuple(r) for r in conn.execute("SELECT * FROM explorer_frontier ORDER BY url")] == after
 

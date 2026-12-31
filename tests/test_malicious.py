@@ -216,8 +216,9 @@ def test_same_medium_item_in_a_growing_thread_counts_once(home):
     env = growing_thread(home, lambda i: {"777": POST})
     assert medium_events(env) == 1
     assert env.source("hn")["health"] == "ok"
-    it = one(env.conn, "SELECT tainted, held, taint_codes FROM items WHERE text=?", (POST,))
-    assert it["tainted"] == 1 and it["held"] == 1 and it["taint_codes"] == "shell_fragment"  # still held on every sighting
+    # not clearly a job ad, so it is dropped on every sighting instead of stored and held
+    assert one(env.conn, "SELECT COUNT(*) AS n FROM items WHERE text=?", (POST,))["n"] == 0
+    assert [r["detector_codes"] for r in rows(env.conn, "SELECT detector_codes FROM quarantine WHERE source='hn'")] == ["shell_fragment"]
     logged = [p for p in read_jsonl(home / "logs" / "policy.jsonl") if p["event"] == "tainted_items"]
     assert [p["new"] for p in logged] == [1, 0, 0]
 
@@ -250,8 +251,8 @@ def test_same_medium_item_with_a_new_code_counts_again(home):
     longer = POST + " Key blob: " + "QWxhZGRpbjpvcGVuIHNlc2FtZQ" * 10  # adds a base64 run (260 chars)
     env = growing_thread(home, lambda i: {"777": POST if i == 1 else longer})
     assert medium_events(env) == 2
-    it = one(env.conn, "SELECT taint_codes FROM items WHERE text=?", (longer,))
-    assert set(it["taint_codes"].split(",")) == {"shell_fragment", "base64_run"}
+    codes = [set(r["detector_codes"].split(",")) for r in rows(env.conn, "SELECT detector_codes FROM quarantine WHERE source='hn' ORDER BY ts")]
+    assert codes == [{"shell_fragment"}, {"shell_fragment", "base64_run"}]  # the comment itself is not stored: not clearly a job ad
 
 
 def high_events(env):

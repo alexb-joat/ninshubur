@@ -181,7 +181,8 @@
     const g = s('g', { 'text-anchor': 'middle' });
     const label = stop.code + ' ' + stop.name + ': ' + text;
     const inner = [s('text', { class: 'cd', x, y: y - 50 }, stop.code), s('text', { class: 'nm', x, y: y - 30 }, stop.name),
-      s('text', { class: 's', x: stop.code === 'E3' ? 440 : x, y: ty }, text)];
+      // S1's counts are drawn from the map's left edge, so that no number can lose its first digit there; keepInside() centres them if there is room
+      s('text', stop.code === 'S1' ? { class: 's', x: 4, y: ty, 'text-anchor': 'start', 'data-mid': x, 'data-full': text } : { class: 's', x: stop.code === 'E3' ? 440 : x, y: ty }, text)];
     if (stop.code === 'S5' && pending) inner.push(s('text', { class: 'note', x, y: ty + 16 }, pending + (pending === 1 ? ' setting change waiting' : ' setting changes waiting')));
     if (link) {
       const ring = s('rect', { class: 'ring', rx: 6 });
@@ -232,13 +233,27 @@
       kids.push(...stopNode(stop, i, d, y, x, isS ? 102 : 218, kindOf(stop.code, d)));
     });
     put(svg, kids);
-    svg.querySelectorAll('text.s').forEach(keepInside);
+    fitMap();
   }
+  // a map drawn while another tab was open could not be measured then
+  function fitMap() { const svg = $('mapsvg'); svg.querySelectorAll('text.s').forEach(keepInside); }
+  document.addEventListener('ninshubur:page', (e) => { if (e.detail === 'overview') fitMap(); });
 
   /* A long line under the first or last stop would be cut at the map's edge (viewBox 0..1200): move it back inside. */
   function keepInside(t) {
-    const b = t.getBBox();
+    let b = t.getBBox();
     if (!b.width) return;
+    if (t.dataset.mid) {
+      const y = t.getAttribute('y'), next = [...$('mapsvg').querySelectorAll('text.s')].find((o) => o !== t && o.getAttribute('y') === y);
+      const room = (next ? next.getBBox().x : 1200) - 12, counts = t.dataset.full.split(' · ');
+      t.textContent = t.dataset.full;
+      while ((b = t.getBBox()).width > room && counts.length > 1) { // too long: whole counts go from the end, so no number is cut or left without its words
+        counts.pop();
+        t.textContent = counts.join(' · ') + '…';
+      }
+      t.setAttribute('x', Math.max(4, Number(t.dataset.mid) - b.width / 2));
+      return;
+    }
     const shift = b.x < 4 ? 4 - b.x : b.x + b.width > 1196 ? 1196 - b.x - b.width : 0;
     if (shift) t.setAttribute('x', Number(t.getAttribute('x')) + shift);
   }
@@ -471,12 +486,13 @@
   function render() {
     const d = state;
     TZ = d.timezone || 'UTC';
-    once('pills', [d.crawler, d.explorer, d.stop, TZ], () => pills(d));
-    once('notices', [d.stop, d.gaps, d.warnings], () => notices(d));
+    const day = dayOf(d.generated_at); // a time drawn as "today" is drawn again the next day
+    once('pills', [d.crawler, d.explorer, d.stop, TZ, day], () => pills(d));
+    once('notices', [d.stop, d.gaps, d.warnings, day], () => notices(d));
     once('map', [d.stops, lens, pending, d.explorer, d.sources && d.sources.length, d.stop, d.budgets], () => drawMap(d));
-    once('s1', [d.sources, d.totals, d.stop, d.stops[0], [...open_]], () => drawS1(d));
+    once('s1', [d.sources, d.totals, d.stop, d.stops[0], [...open_], day], () => drawS1(d));
     once('bud', [d.budgets], () => drawBudgets(d));
-    once('e', [d.explorer, d.stop, showAttempts], () => drawExplorer(d));
+    once('e', [d.explorer, d.stop, showAttempts, day], () => drawExplorer(d));
     once('s5', [d.settings, allSettings], () => drawSettings(d));
     put($('foot'), 'Read ' + hhmm(d.generated_at) + ' (' + TZ + ') · refreshes every ' + REFRESH_MS / 1000 + ' s while this tab is open · Ninshubur v' + d.version +
       ' · this machine only. Numbers come from this data folder; where one cannot be read the page says so.');
@@ -511,7 +527,22 @@
     }
   }
 
-  window.NinshuburPage = { TOKEN, load, render: () => { if (state) render(); }, h, put, st, when, n0, mb, hhmm, dayOf, get state() { return state; }, setPending(n) { pending = n; drawn.map = null; if (state) render(); }, redraw(key) { drawn[key] = null; } };
+  /* The answer to show when none came. A preview writes nothing, so that can be said; a confirmed step may have been done before
+     the connection was lost, so it is not known, and the caller reads the page again. */
+  const noAnswer = (payload, nothing) => ({ ok: false, status: 0, body: payload && payload.confirm === true
+    ? { unknown: true, error: 'No answer came from Ninshubur\'s server, so this may or may not have been done. Look at the page before you press again; is `ninshubur serve` still running?' }
+    : { error: nothing } });
+  const verdict = (b, no) => (b.unknown ? st('warn', 'Not known') : st('stop', no || 'Not done'));
+
+  /* One dialog serves every question on the page. claim() makes it the caller's and returns the check to make before an answer is
+     drawn: is the dialog still open on this question? What the answer changed on the page is read again either way.
+     back() names a button for the focus when the one that opened the dialog has been replaced or switched off by then. */
+  let asking = 0, goBack = null;
+  const focusLost = () => { const a = document.activeElement; return !a || a === document.body || !document.body.contains(a) || !!a.closest('dialog:not([open])'); };
+  document.getElementById('dlg').addEventListener('close', () => { const el = goBack && focusLost() && goBack(); if (el) el.focus(); });
+  const claim = (back) => { const me = ++asking; goBack = back || null; return () => me === asking && document.getElementById('dlg').open; };
+
+  window.NinshuburPage = { TOKEN, load, noAnswer, verdict, claim, focusLost, render: () => { if (state) render(); }, h, put, st, when, n0, mb, hhmm, dayOf, get state() { return state; }, setPending(n) { pending = n; drawn.map = null; if (state) render(); }, redraw(key) { drawn[key] = null; } };
 
   frame();
   drawLens();

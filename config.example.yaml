@@ -1,4 +1,5 @@
 # Copy to ~/.ninshubur/config.yaml (or set NINSHUBUR_CONFIG). Secrets never go here: only env var names.
+# Change the contact below to your own page or address, so a site owner can reach you, not only the project.
 user_agent: "Ninshubur/0.3.2 (+https://github.com/alexb-joat/ninshubur; contact: https://github.com/alexb-joat/ninshubur/issues)"
 timezone: Europe/Lisbon
 
@@ -93,9 +94,12 @@ sources:
       review_every_days: 90
 
   hn-freelancer:
+    enabled: true
     adapter: hn
     # A "Who is hiring?" comment becomes a hiring item when it names one of the role terms; without role_terms, the
     # built-in sales, growth and marketing terms. For engineering roles, e.g. role_terms: [engineer, developer, software].
+    # Of the threads' comments only job ads and requests to hire are stored. keep_talk: true also stores small talk that
+    # shows no contact and no word of offering work; more comments of private people get through with it (PRIVACY.md).
     params: {whoishiring: true, freelancer_threads: true, show_hn_queries: [lead generation, outbound]}
     trust:
       tier: 2
@@ -239,6 +243,27 @@ sources:
   #     reviewed_at: 2026-11-30
   #     review_every_days: 90
 
+  # US drug labels and recalls from openFDA, in their own words, for up to 10 active ingredients (not brand names).
+  # openFDA says: "Do not rely on openFDA to make decisions regarding medical care." Switched off: remove the leading "# " to
+  # use it, after opening both links and reading the terms (they were not opened when this example was written).
+  # docs/USAGE.md, section 6, says what is read and what "not mentioned in these labels" means.
+  # us-drug-labels:
+  #   adapter: openfda
+  #   params: {ingredients: [ibuprofen, warfarin]}
+  #   trust:
+  #     tier: 0
+  #     owner: "openFDA (US Food and Drug Administration)"
+  #     owner_url: https://open.fda.gov
+  #     terms_url: https://open.fda.gov/terms/
+  #     licence: "CC0, except GMDN device terms"
+  #     legal_basis: public_business_info
+  #     rate_limit: "240 requests a minute and 1,000 a day without a key; 2 per ingredient a day, 3 for a name with its salt"
+  #     expected_content_type: application/json
+  #     schema: fda_label.v1
+  #     reviewed_by: alex
+  #     reviewed_at: 2026-12-24
+  #     review_every_days: 90
+
   # Example Lever site (the site name is the last part of jobs.lever.co/<site>). Read in pages of 200;
   # max_postings (default 400, at most 2000) sets how many pages. No robots exception is needed.
   # acme-lever:
@@ -349,6 +374,7 @@ sources:
   #     schema: google_careers.v1
   #     reviewed_by: alex
   #     reviewed_at: 2026-12-14
+  #     review_every_days: 60
 
   # Example page source for `ninshubur gold build` (evaluation pages: the whole page of each record in a frozen sample,
   # saved under <data folder>/gold/ so an extractor can be scored against it; see docs/guardrails.md, row G64).

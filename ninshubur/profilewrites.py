@@ -62,6 +62,7 @@ class Outcome:
     record: dict | None = None                         # the audit line written (None: nothing was written)
     error: str = ""                                    # the write failed, and nothing was changed
     target: int | None = None                          # undo: the apply that is (or would be) undone
+    profile: str = ""                                  # undo: whose question that apply changed
     new_text: str = field(default="", repr=False)      # preview: the whole new file, for apply (never sent to the page)
 
 
@@ -404,8 +405,9 @@ def apply(profile: str, block: Any, *, home: Path | None = None, path: Path | No
     return out
 
 
-def undo(*, home: Path | None = None, path: Path | None = None, write: bool = True, now: float) -> Outcome:
-    """Put back the bytes the latest apply that is not undone yet replaced. Refused if the file changed since that apply."""
+def undo(*, home: Path | None = None, path: Path | None = None, write: bool = True, now: float, expect: int | None = None) -> Outcome:
+    """Put back the bytes the latest apply that is not undone yet replaced. Refused if the file changed since that apply, or if
+    that apply is not number ``expect``, the one the preview showed."""
     home = home or data_home()
     out = Outcome(code=2)
     try:
@@ -420,7 +422,10 @@ def undo(*, home: Path | None = None, path: Path | None = None, write: bool = Tr
         out.refusals.append(f"nothing to undo: no qualify change is logged in {AUDIT}")
         return out
     target = pending[-1]
-    out.target, out.before = target["id"], sha(raw)
+    out.target, out.profile, out.before = target["id"], str(target.get("profile") or ""), sha(raw)
+    if expect is not None and expect != target["id"]:
+        out.refusals.append(f"change #{expect} is no longer the last one (#{target['id']} is); nothing was undone. Look again")
+        return out
     if out.before != target.get("after"):
         out.refusals.append(f"{p.name} changed since change #{target['id']} (by hand or by another tool), so it is not put back; "
                             "edit it by hand instead")

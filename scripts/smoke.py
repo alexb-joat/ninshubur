@@ -4,7 +4,9 @@
 the CLI round trip (check, run --replay, status, suggest, show, accept, done, budget). No network."""
 from __future__ import annotations
 
+import contextlib
 import os
+import sqlite3
 import subprocess  # noqa: S404 - smoke runner only, never imported by the package
 import sys
 import tempfile
@@ -21,6 +23,13 @@ def run(home: Path, *args: str, expect: int = 0) -> str:
     if p.returncode != expect:
         raise SystemExit(f"exit {p.returncode}, expected {expect}")
     return p.stdout
+
+
+def stored(home: Path) -> tuple:
+    """How many items there are, and when each source is due."""
+    with contextlib.closing(sqlite3.connect(home / "ninshubur.db")) as db:
+        return (db.execute("SELECT count(*) FROM items").fetchone(),
+                db.execute("SELECT name, next_due_at FROM sources ORDER BY name").fetchall())
 
 
 def main() -> int:
@@ -64,9 +73,11 @@ def main() -> int:
             run(home, "show", pid[1:])
             run(home, "lookup", pid, "--dry-run", "--replay", str(SAMPLES))
         run(home, "export", "suggestions", "--format", "csv", "--status", "new,accepted,held,done")
-        # second run: nothing due, no network
+        # second replay, no network: it stores nothing new and moves no source's next date
+        before = stored(home)
         out = run(home, "run", "--replay", str(SAMPLES))
-        assert "nothing due" in out
+        assert "next: not moved by a replay" in out
+        assert stored(home) == before
         for f in ("logs/fetch.jsonl", "logs/policy.jsonl", "ninshubur.db"):
             assert (home / f).exists(), f
         if os.name == "posix":

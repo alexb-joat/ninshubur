@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur order``: the lifecycle of an order from the command line (docs/design/orders/SPEC.md section 3).
 
-``new``, ``edit``, ``pause``, ``resume`` and ``undo`` change the order's file; ``apply`` also queues its sites; ``preview``, ``list`` and
-``log`` only read. Every change goes through ``orders.apply`` or ``orders.undo``: the old file is kept, one line goes to
+``new``, ``edit``, ``pause``, ``resume`` and ``undo`` change the order's file; ``apply`` also queues its sites; ``preview``, ``show``,
+``list`` and ``log`` only read. Every change goes through ``orders.apply`` or ``orders.undo``: the old file is kept, one line goes to
 ``logs/orders.jsonl`` and ``undo`` puts it back. Every verb takes ``--json`` and prints the same facts as the text.
 
 The commands are bare (they do not load the config, the profiles or the main database), so they work when those are broken; they read
@@ -12,6 +12,7 @@ the policy file for what the gate would say about a site.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sqlite3
 import sys
@@ -19,7 +20,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import forecast, orders
+from . import forecast, orders, ordersites
+from .db import connect_readonly
 from .explorer import store
 from .explorer.frontier import Frontier
 from .explorer.reach import orders as reach_orders
@@ -113,7 +115,8 @@ def cmd_edit(args, _app) -> int:
     out = orders.apply(new, home=home, expect=before, now=_now(), note="edit")
     if out.refusals or out.error:
         return _write_failed(args, out)
-    return _written(args, out, "edit", new, extra={"diff": out.diff}, lines=[out.diff.rstrip()] if out.diff else [])
+    extra, lines = _needs_apply(new, home)
+    return _written(args, out, "edit", new, extra={"diff": out.diff, **extra}, lines=[*([out.diff.rstrip()] if out.diff else []), *lines])
 
 
 # -- preview, apply --------------------------------------------------------------------------------------------------
@@ -141,12 +144,54 @@ def _facts(order: Order, home: Path, now: float) -> dict:
     files = 0 if shown.nothing else 1
     writes = (f"{_plural(files, 'file')}, {_plural(1 if schema['ok'] else 0, 'schema')}, "
               f"{_plural(len(plan.queued), 'URL')} queued on {_plural(len(plan.sites), 'site')}")
-    return {"order": order.id, "state": order.state, "writes": writes,
+    words, conditions = _words_facts(order, home), _keep_facts(order, home, now)
+    return {"order": order.id, "state": order.state, "writes": writes, **({"leave_out": words} if words else {}),
+            **({"keep": conditions} if conditions else {}),
+            **({"shared_labels": shared} if (shared := orders.who_gets_what(order)) else {}),
             "counts": {"files": files, "schemas": 1 if schema["ok"] else 0, "urls": len(plan.queued), "sites": len(plan.sites)},
             "file": str(shown.path.name) if shown.path else None, "diff": shown.diff, "refusals": shown.refusals,
             "schema": schema, "urls": [{"url": o.url, "site": o.site, "queued": o.queued, "code": o.code} for o in plan.offers],
             "search": list(order.where["search"]), "forecast": fc.as_json(), "forecast_lines": forecast.lines(fc),
             "cannot": list(CANNOT)}
+
+
+def _words_facts(order: Order, home: Path) -> dict | None:
+    """What the order's ``leave_out`` does to the records stored now; None for an order without it. A database that can't be read is no row."""
+    if not order.leave_out:
+        return None
+    from . import orderwords
+    from .db import connect_readonly
+    from .results import order_words
+    of, said = 0, orderwords.split(order.leave_out, [])[1]
+    with contextlib.suppress(FileNotFoundError, sqlite3.Error):
+        conn = connect_readonly(home)
+        try:
+            of, said = order_words(conn, order)
+        finally:
+            conn.close()
+    n = len(said["rows"])
+    return {"rows": n, "of": of, "words": said["words"],
+            "line": f"leaves out of the table: {n} of the {_plural(of, 'row')} stored now ({orderwords.counts(said['words'])})"}
+
+
+def _keep_facts(order: Order, home: Path, now: float) -> dict | None:
+    """What the order's conditions (``keep``) do to the records stored now; None for an order without any. As ``_words_facts``."""
+    if not order.keep:
+        return None
+    from . import orderkeep
+    from .db import connect_readonly
+    from .results import order_keep
+    of, said = 0, orderkeep.split(order.keep, [], order.fields, orderkeep.Today.at(now))[1]
+    with contextlib.suppress(FileNotFoundError, sqlite3.Error):
+        conn = connect_readonly(home)
+        try:
+            of, said = order_keep(conn, order, now)
+        finally:
+            conn.close()
+    n, unclear = len(said["rows"]), orderkeep.unclear_counts(said["conditions"])
+    return {"rows": n, "of": of, "conditions": said["conditions"],
+            "line": f"conditions leave out of the table: {n} of the {_plural(of, 'row')} stored now ({orderkeep.counts(said['conditions'])})"
+                    + (f"; unclear, so they stay: {unclear}" if unclear else "")}
 
 
 def cmd_preview(args, _app) -> int:
@@ -163,6 +208,11 @@ def cmd_preview(args, _app) -> int:
         text.append(f"  url: {u['url']}  " + ("queued" if u["queued"] else f"not queued ({u['code']})"))
     if order.where["search"]:
         text.append(f"  search terms: {len(order.where['search'])}, asked by `explore reach` inside its per-run limit (no URL queued now)")
+    text += [f"  one label, two fields: {line}" for line in facts.get("shared_labels", ())]
+    if "leave_out" in facts:
+        text.append(f"  {facts['leave_out']['line']}")
+    if "keep" in facts:
+        text.append(f"  {facts['keep']['line']}")
     text += ["", *facts["forecast_lines"], "", "what an order cannot do:", *[f"  - {x}" for x in CANNOT]]
     if facts["refusals"]:
         text += ["", *[f"refused: {x}" for x in facts["refusals"]]]
@@ -211,6 +261,25 @@ def _queue(order: Order, home: Path, now: float) -> reach_orders.Plan:
         conn.close()
 
 
+def _needs_apply(order: Order, home: Path) -> tuple[dict, list[str]]:
+    """What a running order names that isn't queued: only ``apply`` queues (rule G42), so edit, resume and undo say it. Writes nothing."""
+    if order.state != "running" or not order.where["sites"]:
+        return {}, []
+    again = f"`ninshubur order apply {order.id} --yes`"
+    try:
+        db = home / "explorer" / store.DB_NAME
+        if db.exists():  # ``plan`` takes a database it can't read for an empty one, and would call every site not queued
+            with contextlib.closing(connect_readonly(path=db)) as conn:
+                conn.execute("SELECT 1 FROM explorer_frontier LIMIT 1").fetchone()
+        urls = [o.url for o in reach_orders.plan(order, home, _policy(home), _now()).queued]
+    except (PolicyError, OSError, sqlite3.Error) as e:
+        return {"queue_unchecked": type(e).__name__}, [f"  could not check whether its sites are queued ({type(e).__name__}); {again} queues any that are not"]
+    if not urls:
+        return {}, []
+    shown = ", ".join(urls[:5]) + (f" and {len(urls) - 5} more" if len(urls) > 5 else "")
+    return {"needs_apply": urls}, [f"  not queued yet, and won't be read until you run {again}: {shown}"]
+
+
 # -- pause, resume ---------------------------------------------------------------------------------------------------
 def _move(args, *, to: str, verb: str, allowed: tuple[str, ...]) -> int:
     home = data_home()
@@ -224,7 +293,8 @@ def _move(args, *, to: str, verb: str, allowed: tuple[str, ...]) -> int:
     out = orders.apply(new, home=home, expect=before, now=_now(), note=verb)
     if out.refusals or out.error:
         return _write_failed(args, out)
-    return _written(args, out, verb, new)
+    extra, lines = _needs_apply(new, home)
+    return _written(args, out, verb, new, extra=extra, lines=lines)
 
 
 def cmd_pause(args, _app) -> int:
@@ -246,7 +316,7 @@ def cmd_resume(args, _app) -> int:
     return _move(args, to="running", verb="resume", allowed=("paused", "done"))
 
 
-# -- list, log, undo -------------------------------------------------------------------------------------------------
+# -- list, show, log, undo -------------------------------------------------------------------------------------------------
 def _row(order: Order, home: Path, now: float) -> dict:
     u = forecast.usage(order, home, now)
     f = forecast.history(order, home, now)
@@ -257,7 +327,22 @@ def _row(order: Order, home: Path, now: float) -> dict:
     return {"id": order.id, "state": order.state, "title": order.title, "pages_today": u.pages_today,
             "pages_quota": order.much["pages_per_day"], "records": u.records, "records_today": u.records_today,
             "last_record": u.last_record, "history_pages": f.pages_read, "records_per_100_pages": per100,
-            "stop": order.much.get("stop")}
+            "stop": order.much.get("stop"), **_shown(order, home, now)}
+
+
+def _shown(order: Order, home: Path, now: float) -> dict:
+    """How many of the order's stored rows are in its table, and how many its words and its conditions left out; {} when they left out none.
+    ``records`` and the stop rule look at neither, and they count something else: the hand-off files of the last 14 days."""
+    words, conditions = _words_facts(order, home), _keep_facts(order, home, now)
+    gone = {key: x["rows"] for key, x in (("left_out_by_words", words), ("left_out_by_keep", conditions)) if x and x["rows"]}
+    return {"in_table": (words or conditions)["of"] - sum(gone.values()), **gone} if gone else {}
+
+
+def _shown_text(r: dict) -> str:
+    n, by_words, by_keep = r["in_table"], r.get("left_out_by_words", 0), r.get("left_out_by_keep", 0)
+    said = [f"{by_words} left out by the order's words"] if by_words else []
+    said += [f"{by_keep} left out by the order's conditions"] if by_keep else []
+    return f"{_plural(n + by_words + by_keep, 'stored row')}: {', '.join([f'{n} in the table', *said])}"
 
 
 def _yield_text(r: dict) -> str:
@@ -272,14 +357,30 @@ def cmd_list(args, _app) -> int:
     done = orders.finish_met(home, now)
     good, bad = orders.load_all(home)
     rows = [_row(o, home, now) for o in sorted(good, key=lambda o: o.id)]
-    text = [f"{r['state']:<8} {r['id']:<24} records {r['records']} ({r['records_today']} today)  pages {r['pages_today']}/{r['pages_quota']}  "
+    said = {r["id"]: f"; {_shown_text(r)}" if "in_table" in r else "" for r in rows}
+    text = [f"{r['state']:<8} {r['id']:<24} records {r['records']} ({r['records_today']} today){said[r['id']]}  pages {r['pages_today']}/{r['pages_quota']}  "
             f"yield {_yield_text(r)}  last {_iso(r['last_record']) or '-'}  {r['title'][:50]}" for r in rows]
     text += [f"refused   {name}: {why}" for name, why in sorted(bad.items())]
-    text += [f"set {o.id} done ({why})" + ("" if out.code == 0 else f", but the file could not be written: {out.error or out.refusals}")
+    text += [f"set {o.id} done ({why}{said.get(o.id, '')})" + ("" if out.code == 0 else f", but the file could not be written: {out.error or out.refusals}")
              for o, why, out in done]
     _say(args, {"orders": rows, "refused": bad,
                 "set_done": [{"order": o.id, "why": why, "written": out.code == 0} for o, why, out in done]},
          text or ["no orders yet: `ninshubur order new ID` makes one"])
+    return 0
+
+
+def cmd_show(args, _app) -> int:
+    """One order: its numbers as ``list`` has them, then what each site gave and why one gave nothing (``ordersites``). Reads only."""
+    home, now = data_home(), _now()
+    try:
+        order = _load(home, args.id)
+    except OrderError as e:
+        return _fail(args, str(e))
+    row, got = _row(order, home, now), ordersites.sites(home, order)
+    text = [f"order {order.id} ({order.state}): {order.title}",
+            f"records {row['records']} ({row['records_today']} today), pages {row['pages_today']}/{row['pages_quota']} today, yield {_yield_text(row)}",
+            *([_shown_text(row)] if "in_table" in row else []), "", *ordersites.lines(got)]
+    _say(args, {**row, **got}, text)
     return 0
 
 
@@ -293,14 +394,20 @@ def cmd_log(args, _app) -> int:
 
 
 def cmd_undo(args, _app) -> int:
-    out = orders.undo(args.id, home=data_home(), write=not args.dry_run, now=_now())
+    home = data_home()
+    out = orders.undo(args.id, home=home, write=not args.dry_run, now=_now())
     if out.refusals or out.error:
         return _write_failed(args, out)
     payload = {"ok": True, "verb": "undo", "undoes": out.target, "file": out.path.name if out.path else None, "written": bool(out.record),
                "change": (out.record or {}).get("id"), "diff": out.diff}
+    lines: list[str] = []
+    if out.record and out.path and out.path.exists():
+        with contextlib.suppress(OrderError):
+            extra, lines = _needs_apply(_load(home, out.path.stem), home)
+            payload |= extra
     head = (f"undo: change #{out.target} is put back (change #{payload['change']})" if out.record
             else f"undo: would put back change #{out.target}; nothing is written (--dry-run)")
-    _say(args, payload, [head, out.diff.rstrip()] if out.diff else [head])
+    _say(args, payload, [head, *([out.diff.rstrip()] if out.diff else []), *lines])
     return 0
 
 
@@ -309,7 +416,7 @@ def add_commands(sub: argparse._SubParsersAction) -> argparse._SubParsersAction:
     """Add the ``order`` group; returns its verbs so another module can add a verb beside these (``ordertry.add_verbs``)."""
     o = sub.add_parser("order", help="orders: what to collect, where to look, how to read it, how much to spend",
                        description="An order is one file (docs/design/orders/SPEC.md). new, edit, apply, pause, resume and undo "
-                                   "change it, each with a backup and one audit line; preview, list and log only read. "
+                                   "change it, each with a backup and one audit line; preview, show, list and log only read. "
                                    "Every verb takes --json.")
     v = o.add_subparsers(dest="order_cmd", required=True)
 
@@ -335,6 +442,7 @@ def add_commands(sub: argparse._SubParsersAction) -> argparse._SubParsersAction:
     verb("pause", cmd_pause, "skip the order's URLs until it is resumed (they stay queued)")
     verb("resume", cmd_resume, "run a paused or finished order again (a finished one counts its stop rule from now)")
     verb("list", cmd_list, "every order: state, records, pages today, yield with its interval", id_=False)
+    verb("show", cmd_show, "one order: what each site gave, and why one gave no rows")
     p = verb("log", cmd_log, "the order changes that were logged", id_=False)
     p.add_argument("--last", type=int, default=20, metavar="N", help="the last N lines (default 20; 0 for all)")
     p = verb("undo", cmd_undo, "put back the file the latest change replaced (or the change AUDIT_ID)", id_=False)

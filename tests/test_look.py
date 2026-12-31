@@ -62,8 +62,10 @@ def test_look_changes_nothing_but_one_fetch_log_line(ran, tmp_path, capsys):
     events = stream_lines(capsys.readouterr().out)
     after = snapshot(ran)
     changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
-    # Besides its fetch-log line, a look books its request start in the shared clock (pace.py), as every fetch does.
-    assert changed == {"logs/fetch.jsonl", "explorer/pace.db"}, changed
+    # Besides its fetch-log line, a look books its request start in the shared clock (pace.py) and takes the site's turn
+    # (one empty lock file), as every fetch does.
+    turns = {k for k in changed if k.startswith("explorer/turns/")}
+    assert len(turns) == 1 and changed - turns == {"logs/fetch.jsonl", "explorer/pace.db"}, changed
     with sqlite3.connect(ran / "explorer" / "pace.db") as db:
         assert {h for (h,) in db.execute("SELECT host FROM pace")} == {"boards-api.greenhouse.io"}
     log_after = (ran / "logs" / "fetch.jsonl").read_bytes()

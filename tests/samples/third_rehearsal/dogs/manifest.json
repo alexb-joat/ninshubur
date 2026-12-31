@@ -1,0 +1,40 @@
+{
+ "note": "Invented pages on reserved .example hosts, written without reading the code that reads them (24 Dec 2026).",
+ "hosts": {
+  "www.brackenfold-rescue.example": {
+   "default": {"status": 404, "body": "not found"},
+   "paths": {
+    "/our-animals/": {"file": "our-animals.html", "type": "text/html; charset=utf-8"},
+    "/our-animals/page/2/": {"file": "our-animals_page-2.html", "type": "text/html; charset=utf-8"},
+    "/pet/biscuit/": {"file": "pet_biscuit.html", "type": "text/html; charset=utf-8"},
+    "/pet/nell/": {"file": "pet_nell.html", "type": "text/html; charset=utf-8"},
+    "/pet/bruno/": {"file": "pet_bruno.html", "type": "text/html; charset=utf-8"},
+    "/pet/marmalade/": {"file": "pet_marmalade.html", "type": "text/html; charset=utf-8"},
+    "/pet/juno/": {"file": "pet_juno.html", "type": "text/html; charset=utf-8"},
+    "/pet/rex/": {"file": "pet_rex.html", "type": "text/html; charset=utf-8"},
+    "/pet/pepe/": {"file": "pet_pepe.html", "type": "text/html; charset=utf-8"},
+    "/pet/moss/": {"file": "pet_moss.html", "type": "text/html; charset=utf-8"},
+    "/pet/tilly/": {"file": "pet_tilly.html", "type": "text/html; charset=utf-8"},
+    "/pet/duke/": {"file": "pet_duke.html", "type": "text/html; charset=utf-8"},
+    "/pet/ozzy/": {"file": "pet_ozzy.html", "type": "text/html; charset=utf-8"},
+    "/adopting/": {"file": "adopting.html", "type": "text/html; charset=utf-8"}
+   }
+  },
+  "animals.veltham-council.example": {
+   "default": {"status": 404, "body": "not found"},
+   "paths": {
+    "/dogs": {"file": "dogs.html", "type": "text/html; charset=utf-8"},
+    "/news": {"file": "news.html", "type": "text/html; charset=utf-8"},
+    "/contact": {"file": "contact.html", "type": "text/html; charset=utf-8"}
+   }
+  },
+  "www.secondlead.example": {
+   "default": {"status": 404, "body": "not found"},
+   "paths": {
+    "/dogs": {"file": "dogs.html", "type": "text/html; charset=utf-8"},
+    "/dogs/page/2": {"file": "dogs_page-2.html", "type": "text/html; charset=utf-8"},
+    "/about": {"file": "about.html", "type": "text/html; charset=utf-8"}
+   }
+  }
+ }
+}

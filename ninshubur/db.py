@@ -15,6 +15,7 @@ from typing import Any
 from .home import data_home
 
 DB_NAME = "ninshubur.db"
+ID_NAME = "database.id"  # beside it: which database this folder has had, so an emptied or swapped one is seen
 
 SCHEMA: list[str] = [
     """CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)""",
@@ -151,6 +152,9 @@ SCHEMA: list[str] = [
         source TEXT NOT NULL, record_hash TEXT NOT NULL, adapter TEXT NOT NULL, reviewer TEXT NOT NULL DEFAULT '',
         admitted_at REAL NOT NULL, checks_json TEXT NOT NULL DEFAULT '[]', how TEXT NOT NULL, version TEXT NOT NULL DEFAULT '')""",
     """CREATE INDEX IF NOT EXISTS admissions_source_at ON admissions(source, admitted_at)""",
+    # What each entry of a feed showed when it last changed (resultfeed.py): a hash, no text.
+    """CREATE TABLE IF NOT EXISTS feed_entries (feed TEXT NOT NULL, id TEXT NOT NULL, hash TEXT NOT NULL, updated REAL NOT NULL,
+        PRIMARY KEY (feed, id))""",
 ]
 
 # (table, statement) pairs applied once each, in order, after SCHEMA. Add to the end only.
@@ -189,6 +193,20 @@ def _private(path: Path) -> None:
             pass
 
 
+def _write_ahead(conn: sqlite3.Connection) -> None:
+    """``journal_mode=WAL``, tried for up to 30 s: while another program makes the same new database, SQLite refuses this
+    one change at once, whatever the connection's timeout."""
+    until = time.monotonic() + 30
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e) or time.monotonic() > until:
+                raise
+            time.sleep(0.02)
+
+
 def connect(home: Path | None = None, path: Path | None = None) -> sqlite3.Connection:
     path = path or db_path(home)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -196,19 +214,46 @@ def connect(home: Path | None = None, path: Path | None = None) -> sqlite3.Conne
     if not existed:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
         os.close(fd)
+    else:  # before SQLite opens it: -wal and -shm are made with this file's mode. The owner's own bits stay as they are
+        with contextlib.suppress(OSError):
+            if os.name == "posix" and (held := path.stat().st_mode) & 0o077:
+                os.chmod(path, held & 0o700)
     conn = sqlite3.connect(str(path), timeout=30, isolation_level=None)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
-    conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("PRAGMA busy_timeout=30000")
-    conn.execute("PRAGMA secure_delete=ON")  # a deleted row is overwritten with zeros, not left in a free page
-    migrate(conn)
+    try:
+        _write_ahead(conn)
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA busy_timeout=30000")
+        conn.execute("PRAGMA secure_delete=ON")  # a deleted row is overwritten with zeros, not left in a free page
+        migrate(conn)
+        if path.name == DB_NAME:
+            _note_id(conn, path.with_name(ID_NAME))
+    except BaseException:
+        conn.close()  # Windows neither moves nor deletes a file that is still open, and moving a damaged one away is the way out
+        raise
     for suffix in ("", "-wal", "-shm"):
         p = Path(str(path) + suffix)
         if p.exists():
             _private(p)
     return conn
+
+
+def _note_id(conn: sqlite3.Connection, beside: Path) -> None:
+    """Give the database an id and, where the folder has none on file, write it there. An id already on file is never
+    replaced: a fresh database made where the old one was emptied or removed must not look like the old one."""
+    conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('database_id', lower(hex(randomblob(16))))")
+    try:
+        if beside.is_file() and beside.read_bytes().strip():
+            return
+        part = beside.with_name(f"{beside.name}.{os.getpid()}.part")
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as fh:
+            row = conn.execute("SELECT value FROM meta WHERE key='database_id'").fetchone()
+            fh.write(f"{row[0]}\n")
+        os.replace(part, beside)  # whole or not at all
+    except OSError:
+        pass  # a full or read-only folder has its own health line; the database still opens
 
 
 def connect_readonly(home: Path | None = None, path: Path | None = None) -> sqlite3.Connection:
@@ -229,13 +274,19 @@ def connect_readonly(home: Path | None = None, path: Path | None = None) -> sqli
     uri = path.resolve().as_uri() + ("?mode=ro" if live else "?mode=ro&immutable=1")
     conn = sqlite3.connect(uri, uri=True, timeout=30, isolation_level=None)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA query_only=ON")
-    conn.execute("PRAGMA busy_timeout=30000")
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute("PRAGMA busy_timeout=30000")
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
 def migrate(conn: sqlite3.Connection) -> None:
-    with conn:
+    """The write lock is held from the first statement: two programs at the first start each made the tables, and SQLite
+    refused one of them with "database schema has changed"."""
+    with transaction(conn):
         for stmt in SCHEMA:
             conn.execute(stmt)
         done = {r["value"] for r in conn.execute("SELECT value FROM meta WHERE key LIKE 'migration:%'")}
@@ -329,6 +380,32 @@ def ledger_estimated(conn: sqlite3.Connection, kind: str, since: float) -> float
     except sqlite3.OperationalError:
         return 0.0
     return float(row["s"]) if row else 0.0
+
+
+# SQLite keeps a value of the wrong type as it is given (text in a column of numbers), and the code that reads it then fails
+# for every source. These are the columns of ``sources`` the code counts or parses, by what may stand in them.
+_SOURCE_TYPES = (
+    (("enabled", "tier", "reputation", "interval_s", "base_interval_s", "max_interval_s", "next_due_at", "fail_count",
+      "created_at", "updated_at"), "'integer','real'"),
+    (("review_every_days", "reviewed_at", "last_run_at", "last_change_at"), "'integer','real','null'"),
+    (("params", "state", "health", "adapter"), "'text'"),
+    (("health_reason",), "'text','null'"),
+)
+_SOURCE_COLUMNS = [(c, f"typeof({c}) IN ({kinds})") for columns, kinds in _SOURCE_TYPES for c in columns]
+# Put ``name NOT IN (UNREADABLE_SOURCES)`` in a query that reads those columns. The rows stay in the database as they are.
+UNREADABLE_SOURCES = "SELECT name FROM sources WHERE NOT (" + " AND ".join(ok for _, ok in _SOURCE_COLUMNS) + ")"  # noqa: S608
+
+
+def unreadable_sources(conn: sqlite3.Connection) -> dict[str, str]:
+    """``{source: column}`` for every source whose row holds a value of the wrong type."""
+    case = " ".join(f"WHEN NOT {ok} THEN '{c}'" for c, ok in _SOURCE_COLUMNS)
+    found = conn.execute(f"SELECT name, CASE {case} END FROM sources ORDER BY name").fetchall()  # noqa: S608 — fixed SQL fragments, values go as parameters
+    return {r[0]: r[1] for r in found if r[1] is not None}
+
+
+def unreadable_text(name: str, column: str) -> str:
+    return (f"source {name}: its row in the database has a value of the wrong type in {column}, so it is left out until "
+            "that is put right. Nothing was deleted; the other sources go on.")
 
 
 def rows(conn: sqlite3.Connection, sql: str, params: Iterable[Any] = ()) -> list[dict]:

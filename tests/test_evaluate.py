@@ -333,3 +333,65 @@ def test_a_model_that_never_answered_stays_local_and_is_nobodys_yardstick(home, 
     assert [r.local for r in raters] == [True, True, False]
     got = E.evaluate(s, raters, reps=200, now=NOW)["raters"]
     assert got[0]["verdict"] == {"against": None, "result": "no remote rater to compare with"}
+
+
+def test_cli_output_name_with_a_dot_keeps_both_reports(cli, home, sheet):  # noqa: F811
+    """``-o qwen-2.5`` wrote ``qwen-2.md``, and ``-o qwen-2.6`` then replaced it."""
+    rater = copy_with(home, sheet, TRUTH)
+    for name in ("qwen-2.5", "qwen-2.6", "plain.md"):
+        code, out = cli("evaluate", "--sheet", str(sheet), "--rater", f"{rater}=second", "--reps", "200", "-o", str(home / "out" / name))
+        assert code == 0, out
+    assert sorted(p.name for p in (home / "out").iterdir()) == ["plain.json", "plain.md", "qwen-2.5.json", "qwen-2.5.md",
+                                                                "qwen-2.6.json", "qwen-2.6.md"]
+
+
+@pytest.mark.parametrize(("names", "said"), [(("same", "same"), 'two raters are called "same"'), (("truth",), 'a rater can\'t be called "truth"'),
+                                             (("row",), 'a rater can\'t be called "row"'), (("subject",), 'a rater can\'t be called "subject"')])
+def test_cli_refuses_rater_names_that_would_overwrite_a_column(cli, home, sheet, names, said):  # noqa: F811
+    """Two raters of one name were one column, and one called "truth" replaced the person's labels."""
+    args = []
+    for i, name in enumerate(names):
+        args += ["--rater", f"{copy_with(home, sheet, RATER, name=f'r{i}.csv')}={name}"]
+    code, out = cli("evaluate", "--sheet", str(sheet), "--reps", "200", "--no-save", *args)
+    assert code == 2 and out.startswith("cannot evaluate: ") and said in out and out.count("\n") == 1, out
+
+
+def test_cost_per_company_is_left_out_when_answered_rows_have_no_token_counts(home, sheet, facts):  # noqa: F811
+    """The cost of 2 counted rows was divided by 50 answers and called the cost per company."""
+    def two(r):
+        r.update(model="model-a-1-0", **({"input_tokens": "1000", "output_tokens": "100"} if int(r["row"]) <= 2 else {}))
+
+    s = L.read_sheet(sheet)
+    rep = E.evaluate(s, [E.sheet_rater(copy_with(home, sheet, RATER, edit=two), s, "second")], reps=50, now=NOW, prices=E.load_prices(facts))
+    c = rep["raters"][0]["cost"]
+    assert c["usd"] == pytest.approx(2 * 0.003) and c["per_company"] is None and c["per_true_yes"] is None
+    assert c["note"] == "token counts on 2 of 50 answered rows, so no cost per company"
+    md = E.render_markdown(rep)
+    assert "| $0.0060 | – | – |" in md and "second: token counts on 2 of 50 answered rows" in md and "No cost for" not in md
+
+
+def test_json_stays_valid_when_a_number_cannot_be_computed(home, sheet):  # noqa: F811
+    """A rater who says the one label of a sheet every time has no kappa: it was written as ``NaN``, which is not JSON."""
+    one = {i: "no_fit" for i in range(1, N + 1)}
+    fill(sheet, one)
+    s = L.read_sheet(sheet)
+    rep = E.evaluate(s, [E.sheet_rater(copy_with(home, sheet, one), s, "second")], reps=50, now=NOW)
+
+    def refuse(name):
+        raise ValueError(name)
+
+    out = json.loads(E.to_json(rep), parse_constant=refuse)
+    assert out["raters"][0]["kappa"] is None and out["raters"][0]["kappa_ci"] == [None, None]
+    assert "nan" not in E.render_markdown(rep).lower().split() and "nan–nan" not in E.render_markdown(rep)
+
+
+def test_a_short_model_name_two_providers_price_differently_takes_neither_price(home, sheet):  # noqa: F811
+    two = {"providers": {p: {"models": {f"{p}/m-1": {"price": {"input": v, "output": v}}}} for p, v in (("a", 9.0), ("b", 1.0))}}
+    path = home / "facts.json"
+    path.write_text(json.dumps(two), encoding="utf-8")
+    prices = E.load_prices(path)
+    assert prices["models"]["a/m-1"]["price"]["input"] == 9.0 and "m-1" not in prices["models"]
+    s = L.read_sheet(sheet)
+    named = E.sheet_rater(copy_with(home, sheet, RATER, edit=lambda r: r.update(model="m-1", input_tokens="1", output_tokens="1")), s, "second")
+    note = E.evaluate(s, [named], reps=50, now=NOW, prices=prices)["raters"][0]["cost"]["note"]
+    assert note == "two prices in facts.json go by 'm-1'; write the model as provider/name"

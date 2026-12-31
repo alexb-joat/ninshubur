@@ -32,6 +32,15 @@ PRIORITY = ("sponsor", "exhibitor", "partner", "speaker", "lineup", "agenda")
 _TERM_RE = re.compile("|".join(PATH_TERMS), re.I)
 # a path that names a document or media file is never a page to read: following one costs bytes and flags the event
 _NOT_A_PAGE = re.compile(r"\.(pdf|zip|gz|tgz|rar|7z|png|jpe?g|gif|webp|avif|svg|ico|mp3|mp4|mov|webm|docx?|xlsx?|pptx?|odt|ics|csv)$", re.I)
+MAX_FAILS = 3  # a site that failed this often in a row is no longer asked
+REST_S = 30 * DAY  # how long a subpage that failed ``MAX_FAILS`` times in a row is left alone
+MAX_SUBPAGES = 40  # subpages whose failures are kept per event
+STILL_ANSWERS_S = 30 * DAY  # how long a site read once, and not asked again since, counts as one that answers
+# Refusals that say something about this program or its settings and nothing about the site: it was not asked, so it has not failed.
+_OURS = frozenset(f"refused:{c}" for c in ("byte_budget", "no_turn", "circuit_open", "retry_after", "waits_unreadable", "host_denied",
+                                           "review_overdue", "source_health"))
+_UNSAFE = frozenset({"off_host_redirect", "content_type_mismatch", "body_too_large", "decompression_bomb", "structure_limit", "too_many_items",
+                     "schema_drift", "binary_magic", "cert_error"})
 PERSON_ROLES = {"speaker", "host", "panelist"}
 
 
@@ -67,7 +76,7 @@ class EventSites:
             if check_url(url) or not ev.get("uid"):
                 continue
             st = per_event.get(ev["uid"], {})
-            if st.get("flagged") or int(st.get("fails", 0)) >= 3:
+            if self.dropped(st):
                 continue
             start = ev.get("start") or 0.0
             end = ev.get("end") or start
@@ -86,6 +95,64 @@ class EventSites:
             plans.append(FetchPlan(url=ev["url"], key=f"event_sites:{ev['uid']}:home", max_bytes=2_000_000,
                                    expected_content_type="text/html", purpose=f"event homepage: {ev.get('title', '')[:60]}"))
         return plans
+
+    @staticmethod
+    def still_answers(src: SourceConfig, state: dict, events: list[dict], now: float, *, asked: bool) -> bool:
+        """Whether runs without a good answer say nothing against the source, for ``health``. Each address is another site and
+        a page read well is not asked again soon, so a run can consist of the retries of one dead site. True when a site
+        still answers (its last ask went well, and its event is to come or it was read in the last ``STILL_ANSWERS_S``),
+        when only one site is dead and any other was read, or when nothing was asked because every event is over."""
+        daily = state.get("daily") or {}
+        used = int(daily.get("n", 0)) if daily.get("day") == time.strftime("%Y-%m-%d", time.gmtime(now)) else 0
+        if not asked and used < int(src.params.get("events_per_day", 20)) and not any((ev.get("start") or 0.0) >= now for ev in events):
+            return True
+        read = dead = 0
+        for ev in events:
+            st = (state.get("per_event") or {}).get(ev.get("uid"))
+            if not st:
+                continue
+            last = float(st.get("last", 0.0))
+            if st.get("flagged") or not last or last < float(st.get("failed_at", 0.0)):
+                dead += 1
+            elif (ev.get("start") or 0.0) >= now or now - last < STILL_ANSWERS_S:
+                return True
+            else:
+                read += 1
+        return read > 0 and dead <= 1
+
+    @staticmethod
+    def given_up(state: dict, events: list[dict], now: float) -> dict | None:
+        """The coming events' sites no longer asked after ``MAX_FAILS`` failures, as the streak ``health`` reads: no run can
+        fail on them any more, so a run that asks nothing takes the streak from here. None without one."""
+        dead = [st for ev in events if (ev.get("start") or 0.0) >= now
+                and (st := (state.get("per_event") or {}).get(ev.get("uid"))) and _gave_up(st)]
+        if not dead:
+            return None
+        last = max(dead, key=lambda st: float(st.get("failed_at", now)))
+        return {"n": max(int(st["fails"]) for st in dead), "since": min(float(st.get("failed_at", now)) for st in dead),
+                "last": last.get("code") or ""}
+
+    @staticmethod
+    def dropped(st: dict) -> bool:
+        """Whether the event with this state is no longer asked: its homepage failed ``MAX_FAILS`` times in a row, or once
+        a safety check."""
+        return bool(st.get("flagged")) or _gave_up(st)
+
+    def dropped_events(self, state: dict, events: list[dict], now: float) -> dict[str, dict]:
+        """The coming events no longer asked, for ``status``: uid -> host, code, since and the event's start."""
+        out = {}
+        for ev in events:
+            st = (state.get("per_event") or {}).get(ev.get("uid")) or {}
+            if (ev.get("start") or 0.0) >= now and self.dropped(st):
+                out[ev["uid"]] = {"host": host_of(ev.get("url") or ""), "code": (st.get("flagged") or [st.get("code") or ""])[0],
+                                  "since": float(st.get("flagged_at") or st.get("failed_at") or now), "start": ev["start"]}
+        return out
+
+    def resting(self, state: dict, plan: FetchPlan, now: float) -> bool:
+        """Whether this subpage failed ``MAX_FAILS`` times in a row (or a safety check), the last less than ``REST_S`` ago: it is not asked."""
+        st = (state.get("per_event") or {}).get(self.event_uid(plan)) or {}
+        rec = (st.get("subpages") or {}).get(plan.url) or {}
+        return int(rec.get("n", 0)) >= MAX_FAILS and now - float(rec.get("at", 0.0)) < REST_S
 
     @staticmethod
     def event_uid(plan: FetchPlan) -> str:
@@ -116,9 +183,12 @@ class EventSites:
         taint_codes: list[str] = []
         worst: str | None = None
         kept_p = kept_o = 0
+        noindex = _marked_noindex(doc, fetched.headers)  # no person is kept from such a page; its organisations are
         for row in pp.rows:
             if row["_severity"] == "high":
                 res.dropped_rows.append((page_url, row["_taint"], row["name"]))
+                continue
+            if noindex:
                 continue
             if row["_severity"] == "medium":
                 worst = "medium"
@@ -201,23 +271,68 @@ class EventSites:
 
     # -- per-event state (called by the scheduler) ---------------------------------------------------
     def update_state(self, state: dict, plan: FetchPlan, *, ok: bool, codes: tuple[str, ...], now: float) -> None:
+        if not ok and _OURS.intersection(codes):
+            return
+        bad = _UNSAFE.intersection(codes)
         uid = self.event_uid(plan)
         per_event = state.setdefault("per_event", {})
         st = per_event.setdefault(uid, {"fails": 0, "pages": 0})
         if plan.key.endswith(":home"):
             daily = state.setdefault("daily", {"day": time.strftime("%Y-%m-%d", time.gmtime(now)), "n": 0})
             daily["n"] = int(daily.get("n", 0)) + 1
+        else:  # a subpage that fails says nothing about the event's site: its homepage answered
+            _note_subpage(st, plan.url, ok=ok, unsafe=bool(bad), now=now)
         if ok:
             st["last"] = now
             st["pages"] = int(st.get("pages", 0)) + 1
             st["fails"] = 0
-        else:
-            st["fails"] = int(st.get("fails", 0)) + 1
-        bad = [c for c in codes if c in ("off_host_redirect", "content_type_mismatch", "body_too_large", "decompression_bomb",
-                                         "structure_limit", "too_many_items", "schema_drift", "binary_magic", "cert_error")]
-        if bad:
-            st["flagged"] = sorted(set(st.get("flagged", [])) | set(bad))
+        elif plan.key.endswith(":home"):
+            st["fails"] = _fails(st) + 1
+            st["failed_at"], st["code"] = now, str(codes[0]) if codes else ""
+        if bad and plan.key.endswith(":home"):
+            st["flagged"] = sorted(set(st.get("flagged", [])) | bad)
             st["flagged_at"] = now
+
+
+# "noindex" or "none" as one X-Robots-Tag directive, to every robot or to Ninshubur by name ("max-image-preview: none" is
+# another directive, "otherbot: noindex" speaks to another robot).
+_NOINDEX = re.compile(r"(?:ninshubur\s*:\s*)?(?:noindex|none)")
+
+
+def _marked_noindex(doc, headers: dict[str, str]) -> bool:
+    """Whether the page asks not to be indexed, by its X-Robots-Tag header or a ``robots`` (or ``ninshubur``) meta tag."""
+    if any(_NOINDEX.fullmatch(part.strip()) for part in headers.get("x-robots-tag", "").lower().split(",")):
+        return True
+    return any((n.attrs.get("name") or "").strip().lower() in ("robots", "ninshubur")
+               and {"noindex", "none"} & set(re.split(r"[,\s]+", (n.attrs.get("content") or "").lower()))
+               for n in doc.find_all("meta"))
+
+
+def _fails(st: dict) -> int:
+    """Failures in a row. An older version also counted our own refusals, and subpages that failed in a run in which the
+    homepage answered (``last`` is ``failed_at``): those are none."""
+    if st.get("code") in _OURS or (st.get("last") and st.get("last") == st.get("failed_at")):
+        return 0
+    return int(st.get("fails", 0))
+
+
+def _gave_up(st: dict) -> bool:
+    return _fails(st) >= MAX_FAILS
+
+
+def _note_subpage(st: dict, url: str, *, ok: bool, unsafe: bool, now: float) -> None:
+    """A subpage's own failures in a row, also one that a redirect led to a refusal; a good answer ends them. An answer that
+    failed a safety check counts as ``MAX_FAILS`` at once."""
+    pages = st.setdefault("subpages", {})
+    if ok and not unsafe:
+        pages.pop(url, None)
+    else:
+        n = int(pages.get(url, {}).get("n", 0)) + 1
+        pages[url] = {"n": max(n, MAX_FAILS) if unsafe else n, "at": now}
+        for old in sorted(pages, key=lambda u: pages[u]["at"])[:-MAX_SUBPAGES]:
+            del pages[old]
+    if not pages:
+        del st["subpages"]
 
 
 def _join(page_url: str, href: str) -> str:

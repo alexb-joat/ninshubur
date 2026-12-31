@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from . import __version__
-from .home import data_home
+from .home import data_home, not_a_mapping, not_utf8
 from .policy import SECONDS_PER_DAY, Policy, _parse_day, check_url, host_of
 
 # Every request names the crawler: the User-Agent starts with this, whatever config.yaml says, and robots.txt is read for
@@ -49,7 +49,6 @@ DEFAULTS: dict[str, Any] = {
     "scheduler": {"tick_s": 30, "max_concurrent_sources": 4, "per_host_rps": 1.0, "boost_cooldown_s": 600, "jitter": 0.10},
     # Phase 2 relevance: add the cached embedding (`ninshubur embed`) to the score. Off until it is measured on labels.
     "relevance": {"embeddings": {"enabled": False, "per_tick": 256}},
-    "retention_months": 12,
     "corroboration_value_usd": 300,
     "exploration_share": 0.1,
     "base_value_usd": {
@@ -68,6 +67,10 @@ DEFAULTS: dict[str, Any] = {
     "api": {"host": "127.0.0.1", "port": 8791},
     "sources": {},
 }
+
+# The top-level keys of config.yaml that something reads. ``retention_months`` is read by nothing, but older copies of the
+# example have it, so it is not worth a note.
+TOP_KEYS = frozenset(DEFAULTS) | {"explorer", "serve", "retention_months"}
 
 # The trust fields every source must carry: the floor in code. The shipped policy's admission.required_trust_fields is
 # the same list (a test holds them equal); a user policy may add fields, never remove one.
@@ -221,7 +224,12 @@ def _deep_merge(base: dict, over: dict) -> dict:
 
 
 def config_path(home: Path | None = None) -> Path | None:
+    """The config.yaml in use, or None. A file named in NINSHUBUR_CONFIG that isn't there is refused: reading another one in
+    its place, or writing to it, is not what was asked."""
     env = os.environ.get("NINSHUBUR_CONFIG")
+    if env and not Path(env).expanduser().is_file():
+        raise ConfigError(f"NINSHUBUR_CONFIG names {Path(env).expanduser().absolute()}, and there is no such file; correct the path, "
+                          "or unset NINSHUBUR_CONFIG to use config.yaml in the data folder")
     candidates = [Path(env).expanduser()] if env else []
     candidates += [(home or data_home()) / "config.yaml", Path("config.yaml")]
     for c in candidates:
@@ -239,10 +247,14 @@ def load_config(home: Path | None = None, path: Path | None = None, policy: Poli
     if path is not None:
         try:
             raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except UnicodeDecodeError as e:
+            raise ConfigError(f"cannot load {path}: {not_utf8(e)}") from e
         except (OSError, yaml.YAMLError) as e:
             raise ConfigError(f"cannot load {path}: {e}") from e
         if not isinstance(raw, dict):
             raise ConfigError(f"{path} is not a mapping")
+        if (why := not_a_mapping(raw.get("sources"))) is not None:
+            raise ConfigError(f"{path}: sources {why}")
     data = _deep_merge(copy.deepcopy(DEFAULTS), raw)   # a copy: a caller that changes its config never changes the defaults
     from .settings import merge_overlay  # settings.yaml: the learnable keys `ninshubur settings apply` wrote (imported here: settings imports config)
     data, overlay_warnings = merge_overlay(data, home or data_home(), announce=not quiet_overlay)
@@ -256,6 +268,8 @@ def load_config(home: Path | None = None, path: Path | None = None, policy: Poli
     _validate_llm(cfg)
     _validate_api(cfg)
     _validate_load(cfg)
+    _validate_minutes(cfg)
+    _validate_values(cfg)
     for name, s in (data.get("sources") or {}).items():
         cfg.sources[name] = _source(name, s, policy, cfg.warnings)
     return cfg
@@ -322,11 +336,56 @@ def _validate_llm(cfg: Config) -> None:
 DAILY_BYTES_MAX = 2_000_000_000  # ten times the shipped 200 MB; above it the budget no longer bounds anything
 JITTER_MAX = 0.5                 # at 1 or more a source's next run can land on the next tick, whatever its interval
 PER_HOST_RPS_MAX = 1.0           # the shipped policy's fetch.per_host_rps_max, which a user policy can only lower
+TICK_MIN_S = 1                   # the daemon's wait between two rounds; at 0 or below it would go round without a pause
 MIN_INTERVAL_S = 300             # a source's own base_interval_s / max_interval_s; half the shortest shipped adapter's (600 s)
 
 
 def _number(v: Any) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _validate_minutes(cfg: Config) -> None:
+    """``budgets.daily_human_minutes`` as a number: a word there passed ``check`` and ``budget`` printed it."""
+    budgets = cfg.data.get("budgets")
+    if not isinstance(budgets, dict):
+        return
+    raw = budgets.get("daily_human_minutes")
+    try:
+        minutes = float(DEFAULTS["budgets"]["daily_human_minutes"] if raw is None else raw)
+    except (TypeError, ValueError):
+        minutes = -1.0
+    if isinstance(raw, bool) or not (math.isfinite(minutes) and minutes >= 0):
+        raise ConfigError(f"budgets.daily_human_minutes in config.yaml must be a number of minutes, 0 or more, got {raw!r}; write for "
+                          "example `daily_human_minutes: 45`")
+    if not isinstance(raw, int | float):
+        budgets["daily_human_minutes"] = int(minutes) if minutes.is_integer() else minutes
+
+
+def _validate_values(cfg: Config) -> None:
+    """The money and minutes config.yaml sets: a word or ``.nan`` passed ``check`` and ended ``run`` in a crash, and a
+    negative number raised the return of everything. A number written as text becomes one; no upper limit is added."""
+    from .settings import LEARNABLE, MISSING, lookup
+    for s in LEARNABLE:
+        if s.kind != "usd" and s.path[:2] != ("costs", "minutes"):
+            continue
+        raw = lookup(cfg.data, s.path)
+        if raw is MISSING or (s.key == "corroboration_value_usd" and raw == math.inf):  # .inf: the policy's number counts
+            continue
+        node = cfg.data
+        for part in s.path[:-1]:
+            node = node[part]
+        if raw is None:  # an empty value: the default, as if the line were not there
+            if s.default is MISSING:
+                del node[s.path[-1]]
+            else:
+                node[s.path[-1]] = s.default
+            continue
+        n = None if isinstance(raw, bool) else amount(raw)
+        if n is None:
+            raise ConfigError(f"{s.key} in config.yaml must be a number, 0 or more, got {raw!r}; write for example "
+                              f"`{s.path[-1]}: {s.default}`")
+        if isinstance(raw, str):
+            node[s.path[-1]] = n
 
 
 def _validate_load(cfg: Config) -> None:
@@ -346,6 +405,19 @@ def _validate_load(cfg: Config) -> None:
         raise ConfigError(f"scheduler.per_host_rps must be a number above 0 and at most {PER_HOST_RPS_MAX}, got "
                           f"{cfg.get('scheduler', 'per_host_rps')!r}: one request a second to one host is the most "
                           "Ninshubur sends")
+    tick = cfg.get("scheduler", "tick_s")
+    if isinstance(tick, str):  # `tick_s: "30"` is taken, as it always was
+        try:
+            tick = cfg.data["scheduler"]["tick_s"] = float(tick)
+        except ValueError:
+            pass
+    elif tick is None:  # a blank `tick_s:` is the default
+        tick = cfg.data["scheduler"]["tick_s"] = DEFAULTS["scheduler"]["tick_s"]
+    tick = _number(tick)
+    if tick is None or not TICK_MIN_S <= tick < float("inf"):
+        raise ConfigError(f"scheduler.tick_s in config.yaml must be a number of seconds, {TICK_MIN_S} or more, got "
+                          f"{cfg.get('scheduler', 'tick_s')!r}: the daemon waits that long between its rounds; write for "
+                          "example `tick_s: 30`")
 
 
 def _validate_interval(name: str, s: dict) -> None:
@@ -377,6 +449,8 @@ def _source(name: str, s: Any, policy: Policy | None, warnings: list[str]) -> So
         raise ConfigError(f"source name {name!r}: letters, digits, - and _ only")
     _validate_interval(name, s)
     trust = s.get("trust") or {}
+    if (why := not_a_mapping(trust)) is not None:
+        raise ConfigError(f"source {name!r}: trust {why}")
     added = [] if policy is None else [k for k in policy.get("admission", "required_trust_fields", default=[])
                                        if isinstance(k, str) and k not in TRUST_FIELDS]
     missing = [k for k in (*TRUST_FIELDS, *added) if trust.get(k) in (None, "")]

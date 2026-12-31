@@ -16,29 +16,42 @@ from pathlib import Path
 
 from .schemas import ORDER_LIMITS
 
+MAX_AT = 4_102_444_800  # 2100-01-01, as for a hand-off line: no log line is from later
+MAX_COUNT = 1_000_000   # far more records than one page may give
 KEEP_TEXT = "make it a str to keep the text as the page writes it"
 
 
-def page_events(home: Path, order_id: str) -> dict[str, dict]:
-    """Page URL -> the last ``order_page`` line about it for this order: the records refused and the fields left out, with their counts,
-    and when. From the last 8 MB of the explorer's log."""
+def read_events(home: Path, order_id: str) -> tuple[dict[str, dict], str]:
+    """(page URL -> the last ``order_page`` line about it for this order: the records refused and the fields left out, with their counts,
+    and when; how much of the log that is). From the last 8 MB of the explorer's log: ``whole``, ``part`` when it is longer, ``missing`` or
+    ``unreadable``. A damaged line, or a count no page can have, is skipped."""
     from .explorer import tripwire
+    if not (home / "explorer").exists():    # ``log_path`` would make the folder, and this only reads
+        return {}, "missing"
     path = tripwire.log_path(home)
-    raw, start = b"", 0
+    raw, start, how = b"", 0, "missing"
     try:  # read here and not by the tripwire's own reader, which needs os.pread: Windows has none, and this page runs there
         if path.is_file() and not path.is_symlink():
             with path.open("rb") as f:
                 start = max(0, f.seek(0, 2) - tripwire.TAIL_BYTES)
                 f.seek(start)
                 raw = f.read(tripwire.TAIL_BYTES)
+            how = "part" if start else "whole"
+        elif path.exists() or path.is_symlink():
+            how = "unreadable"
     except OSError:
-        pass
+        how = "unreadable"
     out: dict[str, dict] = {}
     for e in tripwire._events(raw, start):
-        if e.get("event") == "order_page" and e.get("order") == order_id and isinstance(e.get("url"), str):
-            out[e["url"]] = {"at": float(e["at"]), **{k: {str(w): int(n) for w, n in e[k].items() if type(n) is int} if isinstance(e.get(k), dict) else {}
-                                                      for k in ("refused", "left_out")}}
-    return out
+        if e.get("event") == "order_page" and e.get("order") == order_id and isinstance(e.get("url"), str) and 0 <= e["at"] < MAX_AT:
+            out[e["url"]] = {"at": float(e["at"]), **{k: {str(w): n for w, n in e[k].items() if type(n) is int and 0 < n < MAX_COUNT}
+                                                      if isinstance(e.get(k), dict) else {} for k in ("refused", "left_out")}}
+    return out, how
+
+
+def page_events(home: Path, order_id: str) -> dict[str, dict]:
+    """``read_events`` without how much of the log it read."""
+    return read_events(home, order_id)[0]
 
 
 def _read_at(home: Path, order_id: str) -> dict[str, float]:
@@ -47,7 +60,8 @@ def _read_at(home: Path, order_id: str) -> dict[str, float]:
     conn = forecast._open(home)
     try:
         return {str(u)[:300]: float(t) for u, t in forecast._rows(
-            conn, "SELECT url, fetched_at FROM explorer_frontier WHERE order_id=? AND outcome='ok' AND fetched_at IS NOT NULL", (order_id,))}
+            conn, "SELECT url, fetched_at FROM explorer_frontier WHERE order_id=? AND (outcome='ok' OR outcome LIKE 'taint_high %') "
+            "AND fetched_at IS NOT NULL", (order_id,))}
     finally:
         if conn is not None:
             conn.close()
@@ -70,6 +84,15 @@ def what_to_do(spec: dict, why: str) -> str:
                 if spec.get(key, ORDER_LIMITS[usual]) < ORDER_LIMITS[top]]
         return f"raise {' or '.join(room)}" if room else ""
     return ""
+
+
+def fill_of(home: Path, order, table: dict) -> dict:
+    """``fill`` over every stored row of a ``results.order_table``, also those the order's words or conditions left out (``left_out_rows`` says how many,
+    when there are any): a path is no worse because the rows it filled are not wanted."""
+    words, conditions = (table.get(key, {}).get("rows", []) for key in ("left_out_by_words", "left_out_by_keep"))
+    gone = [*words, *conditions]
+    how = {"left_out_how": "words and conditions" if words else "conditions"} if conditions else {}   # none: the words alone did it
+    return {**fill(home, order, [*table["rows"], *gone]), **({"left_out_rows": len(gone)} if gone else {}), **how}
 
 
 def fill(home: Path, order, rows: list[dict]) -> dict:
@@ -98,7 +121,7 @@ def fill(home: Path, order, rows: list[dict]) -> dict:
         if filled + sum(whys.values()) < len(rows):
             path = paths.get(name)
             if not path and by_path:
-                others = "no “read from” path is set for it"
+                others = "no “read from” path is set for it, and its name was not beside a value on the page"
             elif not filled and not whys and by_path:
                 others = f"no page read so far has a value at {path}: try one of its pages and check the path"
             else:   # the page may still show the value to a reader: the order looks only where its path points
@@ -133,5 +156,7 @@ def lines(got: dict) -> list[str]:
         out += [f"  {f['name']:<{wide}}  {f['filled']:>{num}} of {got['of']}  {reasons(f)}" for f in gaps]
     else:
         out.append("every field has a value in every row")
+    if gone := got.get("left_out_rows"):
+        out.append(f"counted over all {got['of']} stored rows, also the {gone} the order's {got.get('left_out_how', 'words')} left out")
     out += [f"{_records(x['records'])} {'is' if x['records'] == 1 else 'are'} not in the table: {x['why']}" for x in got["refused"]]
     return [re.sub(r"[\x00-\x1f\x7f]", " ", x) for x in out]

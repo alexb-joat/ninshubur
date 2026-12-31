@@ -24,12 +24,15 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import shutil
 import signal
 import socket
 import subprocess
 import sys
 import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -52,7 +55,7 @@ BOOT = (f"import sys; sys.path.insert(0, {INSIDE!r}); "
 # Set by bwrap (PWD) and by Python's locale coercion (LC_CTYPE, PEP 538); everything else is cleared.
 HARMLESS_ENV = frozenset({"PWD", "LC_CTYPE"})
 RECORD_KEYS = frozenset({"type", "name", "url", "start", "end", "place", "org"})  # and, when the page states one, "published"
-TEXT_CAPS = {"title": 300, "description": 500, "lang": 20, "text": 20_000}
+TEXT_CAPS = {"title": 300, "description": 500, "lang": 20, "text": 20_000, "heading": 300}
 # What an order's mapped records may be (the answer's ``mapped`` key, asked for only with a ``how`` block). The numbers
 # are the sandbox's own (``extract.MAPPED_CAPS``); this side checks them again and a test keeps the two equal.
 RECIPE_KEYS = frozenset({"id", "v", "used", "roots", "records"})
@@ -87,6 +90,47 @@ def limits_from(lim) -> SandboxLimits:
 def _base_python() -> str:
     """The real interpreter behind a virtualenv: the venv itself lives under ``$HOME``, which the sandbox lacks."""
     return os.path.realpath(getattr(sys, "_base_executable", None) or sys.executable)
+
+
+def _hand_over(proc: subprocess.Popen, stdin: bytes, timeout: float) -> bool:
+    """Give the child its input and wait for its end; False when that takes over ``timeout`` seconds. As ``proc.communicate`` does, which hands
+    over 512 bytes at a time and then looks for the end only every 50 ms; here the pipe takes what it has room for, and the
+    process descriptor says the end when it comes. Without one (a kernel before 5.3) it is ``communicate``."""
+    try:
+        ended = os.pidfd_open(proc.pid)
+    except OSError:
+        try:
+            proc.communicate(stdin, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+    until, left, pipe = time.monotonic() + timeout, memoryview(stdin), proc.stdin.fileno()
+    try:
+        os.set_blocking(pipe, False)
+        poll = select.poll()
+        poll.register(ended, select.POLLIN)
+        poll.register(pipe, select.POLLOUT)
+        while True:
+            if not left and not proc.stdin.closed:
+                poll.unregister(pipe)
+                proc.stdin.close()
+            ready = dict(poll.poll(max(0, until - time.monotonic()) * 1000))
+            if ended in ready:
+                break
+            if not ready and time.monotonic() >= until:
+                return False
+            if pipe in ready:
+                try:
+                    left = left[os.write(pipe, left):]
+                except BrokenPipeError:  # it needs no more: its answer or its exit code says why
+                    left = left[:0]
+                except BlockingIOError:  # room for less than was asked: once more when there is some
+                    pass
+        proc.wait()
+        return True
+    finally:
+        os.close(ended)
+        proc.stdin.close()
 
 
 class Sandbox:
@@ -143,9 +187,7 @@ class Sandbox:
                                         preexec_fn=self._limits, start_new_session=True, close_fds=True, env={})
             except OSError as e:
                 raise SandboxError("sandbox_unavailable", f"{self.bwrap} did not start: {e}") from e
-            try:
-                proc.communicate(stdin, timeout=self.limits.timeout_s)
-            except subprocess.TimeoutExpired:
+            if not _hand_over(proc, stdin, self.limits.timeout_s):
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
                 raise SandboxError("parser_timeout", f"no answer in {self.limits.timeout_s:g} s") from None
@@ -225,8 +267,8 @@ class Sandbox:
             stop.set()
             srv.close()
             t.join(timeout=6)
-        fenced = (not any(v == "readable" for v in inside["paths"].values())  # "interpreter only" is fenced and inside["loopback"] != "reached"
-                  and inside["internet"] == "unreachable" and not set(inside["env"]) - HARMLESS_ENV)
+        fenced = (not any(v == "readable" for v in inside["paths"].values())  # "interpreter only" is fenced
+                  and inside["loopback"] != "reached" and inside["internet"] == "unreachable" and not set(inside["env"]) - HARMLESS_ENV)
         works = control.get("loopback") == "reached" and "NINSHUBUR_PROBE" in control.get("env", [])
         return {"inside": inside, "control": control, "fenced": fenced, "control_ok": works, "prefix": self.prefix}
 
@@ -337,11 +379,15 @@ def check_output(raw: bytes, max_output: int, *, mapped: bool = False, recipe: b
         o = json.loads(raw)
     except (ValueError, RecursionError) as e:
         raise SandboxError("parser_output_invalid", f"not JSON: {type(e).__name__}") from None
-    want = {"v", "title", "description", "lang", "links", "hidden_links", "records", "attr_texts", "text", "limited", "nodes"}
+    want = {"v", "title", "description", "lang", "links", "hidden_links", "records", "attr_texts", "text", "limited", "nodes", "heading", "scripted"}
     if mapped:
         want |= {"mapped", "mapped_notes"}
     if mapped and recipe:
         want |= {"recipe"}
+    if isinstance(o, dict) and "left_out" in o:  # only a page that lists more records than one page may give
+        if type(o["left_out"]) is not int or not 0 < o["left_out"] <= 10_000_000:
+            raise SandboxError("parser_output_invalid", "left_out is not a count")
+        want |= {"left_out"}
     if not isinstance(o, dict) or set(o) != want or o["v"] != 1:
         raise SandboxError("parser_output_invalid", "unexpected keys or version")
     for k, cap in TEXT_CAPS.items():
@@ -398,6 +444,12 @@ class Page:
     notes: list[str] = field(default_factory=list)
     mapped: list[dict] = field(default_factory=list)  # an order's records: field -> text or list of texts, taint-scanned and cleaned
     recipe: dict | None = None  # with a recipe sent: its id, version, whether it was used, roots and records (counts only)
+    lost_events: int = 0  # records of a page with a high finding, which are not kept: how many, never what
+    lost_mapped: int = 0  # the same for an order's records
+    left_out: int = 0  # records the page lists past the most one page may give (not read)
+    text: str = ""          # the visible text, the first heading and whether the page has scripts: read by ``looks.judge`` in
+    heading: str = ""       # this run only, never stored or sent on
+    scripted: bool = False
 
 
 def record_url(url: str) -> str:
@@ -446,7 +498,7 @@ NOT_KEPT_MEDIUM = frozenset({"active_html", "prompt_injection", "c1_control"})
 DETAIL_LINES = 8  # lines of ``Page.taint_detail`` kept for the log
 
 
-def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
+def read_page(o: dict, link_fields: frozenset[str] = frozenset(), stored: Callable[[list[dict]], int] | None = None) -> Page:
     """Scan every text the sandbox returned (title, description, visible text, alt/title/aria-label/meta texts,
     record fields, an order's mapped values) for taint on the raw string, then sanitise what is kept. The visible text and
     the attribute texts are scanned and not kept: ``NOT_KEPT_MEDIUM`` findings in them are medium. ``link_fields`` names
@@ -480,11 +532,19 @@ def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
                 clean["url"] = record_url(clean["url"]) if clean["url"] else ""
                 records.append(clean)
     useful = any(r["start"] or r["url"] for r in records)
+    lost_events, lost_mapped = 0, 0
+    if taint == "high":
+        lost_events = sum(1 for r in o["records"] if sanitize_str(r.get("name"), RECORD_CAPS.get("name", 200)))
+        cleaned = [f for r in mapped_in if (f := {k: v for k, v in _clean_mapped(r, link_fields).items() if v})]
+        lost_mapped = stored(cleaned) if stored else len(cleaned)
     return Page(title=sanitize_str(o["title"], 300) or "", description=sanitize_str(o["description"], 500) or "",
                 lang=sanitize_str(o["lang"], 20) or "", links=list(o["links"]), hidden_links=o["hidden_links"],
                 records=records, taint=taint, taint_codes=detectors.codes(findings),
                 taint_worst=detectors.codes(f for f in findings if f.severity == taint), taint_detail=tuple(detail),
                 limited=o["limited"],
-                useful=useful, texts_scanned=len(texts), mapped=mapped,
+                useful=useful, texts_scanned=len(texts), mapped=mapped, text=o["text"], heading=o["heading"],
+                scripted=o["scripted"] is True,
+                lost_events=lost_events, lost_mapped=lost_mapped,
+                left_out=o.get("left_out", 0),
                 notes=[n for n in (sanitize_str(t, 300) for t in o.get("mapped_notes", [])) if n],
                 recipe=dict(o["recipe"]) if isinstance(o.get("recipe"), dict) else None)

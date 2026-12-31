@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from ninshubur.adapters.base import FetchPlan
-from ninshubur.fetch import retry_after_s
+from ninshubur.fetch import RETRY_AFTER_MAX_S, retry_after_s
 from tests.conftest import NOW
 from tests.test_fetch import HOST, SPEC, SRC, make, run
 
@@ -28,7 +28,7 @@ def test_retry_after_is_read_as_seconds_or_as_a_date(value, seconds):
 
 
 def test_a_retry_after_date_is_waited_for_not_replaced_by_sixty_seconds(home, policy):
-    when = formatdate(NOW + 900, usegmt=True)
+    when = formatdate(NOW + 500, usegmt=True)
 
     def busy(req):
         return httpx.Response(503, headers={"Retry-After": when, "Content-Type": "application/json"}, content=b"{}")
@@ -39,11 +39,11 @@ def test_a_retry_after_date_is_waited_for_not_replaced_by_sixty_seconds(home, po
     run(f.fetch(plan, SRC, SPEC))
     t_before = clock.t
     run(f.fetch(plan, SRC, SPEC))
-    assert 899 <= clock.t - t_before <= 3600
+    assert 499 <= clock.t - t_before <= 600
 
 
 @pytest.mark.parametrize("value", ["nan", "inf", "-inf", "garbage", "1e999"])
-def test_an_odd_retry_after_leaves_a_finite_wait_between_zero_and_an_hour(home, policy, value):
+def test_an_odd_retry_after_leaves_a_finite_wait_between_zero_and_thirty_days(home, policy, value):
     def busy(req):
         return httpx.Response(429, headers={"Retry-After": value, "Content-Type": "application/json"}, content=b"{}")
 
@@ -51,4 +51,4 @@ def test_an_odd_retry_after_leaves_a_finite_wait_between_zero_and_an_hour(home, 
     f, conn, seen, clock = make(home, policy, routes)
     run(f.fetch(FetchPlan(url=f"https://{HOST}/x", key="k"), SRC, SPEC))
     until = f.gate.state(HOST).retry_after_until
-    assert until == until and clock.t <= until <= clock.t + 3600  # a NaN is not equal to itself
+    assert until == until and clock.t <= until <= clock.t + RETRY_AFTER_MAX_S  # a NaN is not equal to itself

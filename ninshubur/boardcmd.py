@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from . import control
-from .adapters.base import get_adapter
+from .adapters.base import board_names, get_adapter
 from .adapters.hn import company_of
 from .boards import AUDIT, OVERLAY, PLATFORMS, board_links, read_watched, watch_entry, write_watched
 from .db import j, one, rows, uj
@@ -32,9 +32,8 @@ def _watched_by(app) -> dict[tuple[str, str], str]:
     out: dict[tuple[str, str], str] = {}
     for platform, (adapter, _, _) in PLATFORMS.items():
         for s in _board_sources(app, adapter):
-            raw = s.params.get("boards") or ([s.params["board"]] if s.params.get("board") else [])
-            for b in raw if isinstance(raw, list) else []:
-                out.setdefault((platform, str(b).lower()), s.name)
+            for b in board_names(s.params):
+                out.setdefault((platform, b.lower()), s.name)
     return out
 
 
@@ -87,6 +86,17 @@ def _preview(app, src, platform: str, board: str) -> tuple[int, list[str], str |
     return len(parsed.items), [i.title for i in parsed.items[:3]], None
 
 
+def _to_rewrite(app) -> dict[str, list[dict]] | None:
+    """``boards.yaml``'s boards, for a command that writes the file back. None, with the reason printed, when any part of
+    it cannot be read: the write puts back only what was read, so every other board in it would be lost."""
+    w = read_watched(app.home)
+    if not w.problems:
+        return w.by_source
+    print(f"refused: {app.home / OVERLAY} can't be used as it is, so nothing was written (a write would drop what can't be read): "
+          f"{' '.join('; '.join(w.problems).split())}. Correct the file, then run this again", file=sys.stderr)
+    return None
+
+
 def _watch(args, app) -> int:
     if (code := _refused_while_stopped(app)) is not None:
         return code
@@ -119,6 +129,8 @@ def _watch(args, app) -> int:
         return 2
     else:
         src = choices[0]
+    if _to_rewrite(app) is None:  # before the board is fetched
+        return 2
     n, titles, err = _preview(app, src, platform, board)
     if err:
         print(f"not watched: the preview fetch of {platform} board {board} failed ({err})", file=sys.stderr)
@@ -133,7 +145,8 @@ def _watch(args, app) -> int:
         if input(f"watch it in source {src.name}? [y/N] ").strip().lower() not in ("y", "yes"):
             print("not watched")
             return 0
-    by_source = read_watched(app.home).by_source
+    if (by_source := _to_rewrite(app)) is None:  # read again: the file may have changed while the question waited
+        return 2
     by_source.setdefault(src.name, []).append(watch_entry(board, c["example_url"], app.now()))
     write_watched(app.home, by_source, {"event": "watch", "source": src.name, "platform": platform, "board": board,
                                         "candidate": c["id"], "from": c["example_url"], "postings": n})
@@ -144,7 +157,8 @@ def _watch(args, app) -> int:
 
 
 def _unwatch(args, app) -> int:
-    w = read_watched(app.home).by_source
+    if (w := _to_rewrite(app)) is None:
+        return 2
     hit = [(s, e) for s, es in w.items() for e in es if e["board"].lower() == args.unwatch.lower()]
     if not hit:
         print(f"{args.unwatch!r} is not in {OVERLAY} (a board listed in config.yaml is removed by editing config.yaml)",

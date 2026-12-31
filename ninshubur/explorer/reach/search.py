@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from urllib.parse import quote
@@ -70,14 +71,14 @@ def plan_for(api: str, term: str) -> FetchPlan | None:
         return FetchPlan(url=f"https://hn.algolia.com/api/v1/search?tags=story&query={quote(term)}&hitsPerPage=30",
                          key=f"explorer:hn:{term.lower()}", max_bytes=1_000_000, purpose=f"HN stories about {term}")
     if api == "github":
-        slug = re.sub(r"[^a-z0-9]+", "-", term.lower()).strip("-")[:50]
+        slug = re.sub(r"[^a-z0-9]+", "-", _plain(term).lower()).strip("-")[:50]
         if not slug:
             return None
         return FetchPlan(url=f"https://api.github.com/search/repositories?q=topic:{slug}&sort=stars&order=desc&per_page=30",
                          key=f"explorer:github:{slug}", max_bytes=2_000_000,
                          headers=(("Accept", "application/vnd.github+json"),), purpose=f"GitHub repositories on {slug}")
     if api == "mastodon":
-        tag = re.sub(r"[^A-Za-z0-9_]+", "", term)[:30]
+        tag = re.sub(r"[^A-Za-z0-9_]+", "", _plain(term))[:30]
         if not tag or tag.isdigit():
             return None
         return FetchPlan(url=f"https://mastodon.social/api/v1/timelines/tag/{tag.lower()}?limit=40",
@@ -123,6 +124,19 @@ def plan_queries(profiles: dict[str, Profile], api: str, *, cap: int, conn: sqli
     return order[:max(0, cap)]
 
 
+def note_asked(conn: sqlite3.Connection, plan: FetchPlan, now: float) -> None:
+    """A request that failed counts as asked too: ``fetch_state`` alone is written only by an answer."""
+    with conn:
+        conn.execute("""INSERT INTO fetch_state(key, url, last_fetched_at) VALUES (?,?,?)
+                        ON CONFLICT(key) DO UPDATE SET last_fetched_at=excluded.last_fetched_at""", (plan.key, plan.url, now))
+
+
+def _plain(term: str) -> str:
+    """``term`` with accented letters as their plain ones (``Zürich``: ``Zurich``), so the tag or topic keeps them."""
+    term = term.translate(str.maketrans({"đ": "dj", "Đ": "Dj", "ø": "o", "Ø": "O", "ł": "l", "Ł": "L", "æ": "ae", "œ": "oe", "ß": "ss"}))
+    return "".join(c for c in unicodedata.normalize("NFKD", term) if not unicodedata.combining(c))
+
+
 def parse(api: str, q: Query, fetched: Fetched, now: float) -> tuple[list[Candidate], int]:
     """(candidates, rows skipped as tainted). Only one declared URL field per API is read."""
     spec = SPECS[api]
@@ -140,6 +154,8 @@ def parse(api: str, q: Query, fetched: Fetched, now: float) -> tuple[list[Candid
                 continue
             url, reason = row.get("homepage"), f"homepage of GitHub repository {row['full_name']} (topic {q.term!r})"
         else:
+            if row.get("noindex") or row.get("discoverable") is not True:  # the account asks not to be found this way
+                continue
             url, reason = row.get("card_url"), f"link card in a Mastodon post tagged {q.term!r}"
         if not url or host_of(url) in OWN_HOSTS[api]:
             continue

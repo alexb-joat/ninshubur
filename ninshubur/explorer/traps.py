@@ -75,12 +75,21 @@ def _years(url: str) -> list[int]:
 
 _IMAGE_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp",
                 "svg": "image/svg+xml", "ico": "image/x-icon", "avif": "image/avif", "bmp": "image/bmp"}
+_OFFICE = "application/vnd.openxmlformats-officedocument."
+_ODF = "application/vnd.oasis.opendocument."
+_FILE_TYPES = {**_IMAGE_TYPES, "csv": "text/csv", "tsv": "text/tab-separated-values", "pdf": "application/pdf",
+               "xls": "application/vnd.ms-excel", "xlsx": _OFFICE + "spreadsheetml.sheet", "ods": _ODF + "spreadsheet",
+               "doc": "application/msword", "docx": _OFFICE + "wordprocessingml.document", "odt": _ODF + "text",
+               "ppt": "application/vnd.ms-powerpoint", "pptx": _OFFICE + "presentationml.presentation", "odp": _ODF + "presentation",
+               "zip": "application/zip", "gz": "application/gzip", "tgz": "application/gzip", "tar": "application/x-tar",
+               "7z": "application/x-7z-compressed", "rar": "application/vnd.rar"}
 
 
-def image_type(url: str) -> str | None:
-    """The image type a URL's path names by its extension (``.jpg``, ``.png`` ...), or None. The query is not read."""
+def file_type(url: str) -> str | None:
+    """The type of a file that is no page, named by the extension a URL's path ends in (``.jpg``, ``.csv``, ``.pdf`` ...), or None.
+    The query is not read, so ``/files?format=csv`` is a page."""
     name = urlsplit(url).path.rsplit("/", 1)[-1]
-    return _IMAGE_TYPES.get(name.rsplit(".", 1)[-1].lower()) if "." in name else None
+    return _FILE_TYPES.get(name.rsplit(".", 1)[-1].lower()) if "." in name else None
 
 
 def url_trap(url: str, *, max_len: int, max_depth: int, max_query_params: int, year_min: int, year_max: int) -> str | None:
@@ -140,12 +149,15 @@ def simhash(body: bytes) -> int:
     built from one template does too."""
     words = visible_words(body)[:SIMHASH_WORDS]
     shingles = [" ".join(words[i:i + 3]) for i in range(max(1, len(words) - 2))] if words else [""]
-    acc = [0] * 64
-    for s in shingles:
-        h = int.from_bytes(hashlib.blake2b(s.encode(), digest_size=8).digest(), "big")
-        for bit in range(64):
-            acc[bit] += 1 if h >> bit & 1 else -1
-    return sum(1 << bit for bit in range(64) if acc[bit] > 0)
+    digests = b"".join([hashlib.blake2b(s.encode(), digest_size=8).digest() for s in shingles])
+    ones = int.from_bytes(b"\x01" * len(shingles), "big")
+    out = 0
+    for byte in range(8):  # one byte of every digest at a time, as one long number: a bit's votes are counted in one step
+        column = int.from_bytes(digests[byte::8], "big")
+        for bit in range(8):
+            if 2 * (column & (ones << bit)).bit_count() > len(shingles):  # set in more than half of the shingles
+                out |= 1 << (56 - 8 * byte + bit)
+    return out
 
 
 def hamming(a: int, b: int) -> int:

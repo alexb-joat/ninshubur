@@ -56,6 +56,19 @@ class Feedback:
         self.conn.execute(f"INSERT INTO calibration(kind, multiplier, {col}, updated_at) VALUES (?, 1.0, 1, ?) "  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
                           f"ON CONFLICT(kind) DO UPDATE SET {col}={col}+1, updated_at=excluded.updated_at", (kind, self.now()))
 
+    def _counted(self, sid: int) -> str | None:
+        """"accepted" or "dismissed", whichever this suggestion was last: the counter that holds it. Read before ``_set``."""
+        return (one(self.conn, "SELECT status FROM feedback WHERE suggestion_id=? AND status IN ('accepted','dismissed') ORDER BY id DESC LIMIT 1",
+                    (sid,)) or {}).get("status")
+
+    def _move(self, kind: str, before: str | None, col: str) -> None:
+        """Count one suggestion once: under ``col``, and no longer under what it was counted before."""
+        if before == col:
+            return
+        self._calibrate(kind, col)
+        if before:
+            self.conn.execute(f"UPDATE calibration SET {before}=MAX({before}-1, 0) WHERE kind=?", (kind,))  # noqa: S608 — 'accepted' or 'dismissed'
+
     def _last(self, sid: int) -> dict:
         return one(self.conn, "SELECT at, status, reason, outcome, minutes_spent FROM feedback WHERE suggestion_id=? ORDER BY id DESC LIMIT 1", (sid,)) or {}
 
@@ -80,8 +93,9 @@ class Feedback:
             if s["status"] in ("expired", "redacted"):
                 raise FeedbackError(f"suggestion {sid} is {s['status']}")
             if not self._stored(s, "accepted"):
+                before = self._counted(sid)
                 s = self._set(sid, "accepted")
-                self._calibrate(s["kind"], "accepted")
+                self._move(s["kind"], before, "accepted")
         return s, dispatch(self.conn, self.sinks, s, "accept", self.now())  # idempotent
 
     def dismiss(self, sid: int, reason: str | None = None) -> dict:
@@ -92,9 +106,9 @@ class Feedback:
             stored = self._stored(s, "dismissed")
             if stored and (reason is None or reason == self._last(sid)["reason"]):
                 return s
+            before = self._counted(sid)
             s = self._set(sid, "dismissed", reason=reason)
-            if not stored:  # a new reason for the same dismissal is kept, and counts no second time
-                self._calibrate(s["kind"], "dismissed")
+            self._move(s["kind"], before, "dismissed")  # a new reason for the same dismissal is kept, and counts no second time
         return s
 
     def done(self, sid: int, outcome: str, minutes: int | None = None) -> tuple[dict, list[tuple[str, str]]]:

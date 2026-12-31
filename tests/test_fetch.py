@@ -1179,3 +1179,36 @@ def test_a_body_whose_connection_breaks_is_charged_for_what_came(home, policy):
     f, conn, seen, _ = make(home, policy, routes)
     r = run(f.fetch(FetchPlan(url=f"https://{HOST}/x", key="k1"), SRC, SPEC))
     assert r.error == "ReadError" and _ledger(conn) == 20_007
+
+
+# -- every request leaves a line ------------------------------------------------------------------
+def _requests(home):
+    return [(x["kind"], x["url"], x["status"]) for x in read_jsonl(home / "logs" / "requests.jsonl")]
+
+
+def test_robots_reads_and_followed_redirects_are_logged(home, policy):
+    """``fetch.jsonl`` has one line per page fetched; what else was asked for on the way is in ``requests.jsonl``."""
+    routes = {(HOST, "/robots.txt"): {"status": 301, "headers": {"Location": "/rules.txt"}, "body": ""},
+              (HOST, "/rules.txt"): {"body": "User-agent: *\nAllow: /\n", "headers": {"Content-Type": "text/plain"}},
+              (HOST, "/a"): {"status": 301, "headers": {"Location": "/b"}, "body": ""},
+              (HOST, "/b"): {"body": {"done": True}}}
+    f, conn, seen, _ = make(home, policy, routes)
+    plan = FetchPlan(url=f"https://{HOST}/a", key="k")
+    assert run(f.fetch(plan, SRC, SPEC)).ok
+    base = f"https://{HOST}"
+    assert _requests(home) == [("robots", f"{base}/robots.txt", 301), ("robots", f"{base}/rules.txt", 200),
+                               ("redirect", f"{base}/a", 301)]
+    pages = read_jsonl(home / "logs" / "fetch.jsonl")
+    assert [(x["url"], x["status"]) for x in pages] == [(f"{base}/a", 200)]
+    assert len(seen.calls) == len(pages) + len(_requests(home))  # one line for each request
+
+
+def test_a_robots_read_that_gets_no_answer_is_logged_too(home, policy):
+    def refuse(request):
+        raise httpx.ConnectError("refused", request=request)
+
+    routes = {(HOST, "/robots.txt"): refuse}
+    f, *_ = make(home, policy, routes)
+    run(f.fetch(FetchPlan(url=f"https://{HOST}/a", key="k"), SRC, SPEC))
+    [line] = read_jsonl(home / "logs" / "requests.jsonl")
+    assert line["status"] is None and line["error"] == "ConnectError" and line["source"] == "t-src"

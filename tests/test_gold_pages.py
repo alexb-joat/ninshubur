@@ -358,3 +358,17 @@ def test_a_lifted_name_lets_the_page_be_saved_again(home, tmp_path):
     conn.close()
     build(f, recs(), out)
     assert pair_lines(out)["2001.00001"]["sha256"]
+
+
+@pytest.mark.parametrize("sep", ["\u2028", "\u2029", "\x85"])
+def test_a_line_separator_inside_a_value_does_not_cut_a_line(tmp_path, sep):
+    value = f"Journal of Quillfeathers{sep}vol 3"
+    path = tmp_path / "pairs.jsonl"
+    pages.write_pairs(path, [{"v": pages.PAIRS_VERSION, "api": {"journal_ref": value}}])
+    assert [p["api"]["journal_ref"] for p in pages.read_pairs(path)] == [value]
+    lines, bad = pages._pairs_of(tmp_path)
+    assert bad == [] and [x["api"]["journal_ref"] for x in lines] == [value]
+    sample = tmp_path / "sample.jsonl"
+    sample.write_text(json.dumps({"v": A.SAMPLE_VERSION, "source": "arxiv", "id": "1", "url": "https://a.example/1",
+                                  "frozen_at": "x", "api": {"journal_ref": value}}, ensure_ascii=False) + "\n", encoding="utf-8")
+    assert len(A.read_sample(sample)) == 1

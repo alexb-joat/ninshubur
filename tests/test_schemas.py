@@ -74,6 +74,18 @@ def test_parse_when_strict(raw, ok):
     assert (parse_when(raw) is not None) is ok
 
 
+@pytest.mark.parametrize("raw", ["Marvelous 3, 2026", "Junk 3, 2026", "Decor 12, 2026", "Market 12, 2026", "Novice 5, 2026",
+                                 "2026-W19", "2026W19"])
+def test_parse_when_names_no_day_the_text_does_not_name(raw):
+    """A word that only begins like a month is no month, and a week without a weekday is no day."""
+    assert parse_when(raw) is None
+
+
+@pytest.mark.parametrize("raw", ["Sept 4, 2026", "Sep. 4, 2026", "September 4, 2026", "2026-W36-5"])
+def test_parse_when_still_reads_month_words_and_a_weekday_of_a_week(raw):
+    assert parse_when(raw) == datetime(2026, 9, 4, tzinfo=UTC).timestamp()
+
+
 def test_dates_outside_plausibility_window_are_violations(now):
     data = [{"name": "Old", "url": "https://o.example", "startDate": "2015-01-01"},
             {"name": "Far", "url": "https://f.example", "startDate": "2035-01-01"}]
@@ -155,3 +167,11 @@ def test_an_int_field_holding_json_infinity_is_a_violation_not_a_crash():
     schema = {"max_items": 5, "required": ["n"], "fields": {"n": {"type": "int", "min": 0, "max": 10}}}
     p = project(load_json('[{"n": 1e400}, {"n": Infinity}, {"n": 7}]'), schema)
     assert [r["n"] for r in p.rows] == [7] and p.violations >= 2
+
+
+@pytest.mark.parametrize("late, same", [
+    ("2027-05-04T24:00:00", "2027-05-05T00:00:00"), ("2027-05-04 24:00", "2027-05-05"), ("20270504T2400", "2027-05-05"),
+    ("2027-05-04T24:00:00+02:00", "2027-05-05T00:00:00+02:00"), ("2027-12-31T24:00Z", "2028-01-01T00:00Z"),
+    ("2027-05-04T24:00:00.000", "2027-05-05"), ("2027-05-04T24:01", None), ("2027-05-04T24:00:01", None)])
+def test_a_day_that_ends_at_24_00_is_the_next_midnight_on_every_python(late, same):
+    assert parse_when(late) == (same and parse_when(same))

@@ -3,14 +3,20 @@
 """Replay transport: serve sample files instead of the network (``run --replay DIR``, smoke tests).
 
 Directory layout is by adapter: ``DIR/confs_tech/*.json``, ``DIR/greenhouse/*.json``, ``DIR/ashby/*.json``,
-``DIR/lever/*.json``, ``DIR/hn/{*stories*,*comments*}.json``, ``DIR/statuspage/*.json``, ``DIR/event_sites/*.html``
+``DIR/lever/*.json``, ``DIR/hn/{*stories*,*comments*}.json``, ``DIR/statuspage/*.json``,
+``DIR/openfda/{label,enforcement}_<ingredient>.json``, ``DIR/event_sites/*.html``
 (served for the event hosts named in the confs sample). Any host not covered answers 599.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import httpx
+
+
+class NoReplayFolder(Exception):
+    """The folder named by ``--replay`` is not there, or is a file: every address would count as a failed one."""
 
 
 def _first(d: Path, pattern: str) -> bytes | None:
@@ -40,6 +46,8 @@ def mock_transport(handler) -> httpx.MockTransport:
 
 def replay_transport(root: Path) -> httpx.MockTransport:
     root = Path(root)
+    if not root.is_dir():
+        raise NoReplayFolder(f"--replay {root} is not a folder; name the folder that holds the saved answers")
 
     def handler(req: httpx.Request) -> httpx.Response:
         host, path = req.extensions.get("sni_hostname") or req.url.host, req.url.path  # the URL holds the pinned IP
@@ -65,6 +73,13 @@ def replay_transport(root: Path) -> httpx.MockTransport:
                 body = _first(root / "hn", "*comments*.json")
             else:
                 body = b'{"hits": []}'  # a comments fixture is one thread's first page; later pages are empty
+        elif host == "api.fda.gov":  # by ingredient: openfda/label_<name>.json, openfda/enforcement_<name>.json
+            asked = re.search(r':"([a-z0-9 -]+)"', req.url.params.get("search", ""))
+            what = path.rsplit("/", 1)[-1].removesuffix(".json")
+            if asked and what in ("label", "enforcement"):
+                body = _first(root / "openfda", f"{what}_{asked.group(1).replace(' ', '-')}.json")
+            if body is None:
+                return _wire(404, b'{"error": {"code": "NOT_FOUND", "message": "No matches found!"}}', ct)
         elif host.startswith("status."):
             body = _first(root / "statuspage", "*.json")
         elif (root / "event_sites").is_dir() and not host.endswith((".io", ".com")) or host in ("pycon.pt", "www.saastock.com", "growthsummit.example"):

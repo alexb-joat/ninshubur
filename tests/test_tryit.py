@@ -61,6 +61,8 @@ class FakeModel:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
             return httpx.Response(200, json={"data": [{"id": m, "owned_by": "library"} for m in self.models]})
+        if request.url.path.endswith("/api/show"):
+            return httpx.Response(404, text="404 page not found")  # a server that has no such page
         self.chats.append(json.loads(request.content))
         if self.chat_status != 200:
             return httpx.Response(self.chat_status, json={"error": {"message": f"model '{MODEL}' not found"}})
@@ -232,7 +234,8 @@ def test_tryit_qualify_preview_apply_and_undo_over_http(page, demo):
     assert "two-week platform pilot" in (demo / "profiles.yaml").read_text()
     status, undo = _post(page, "/api/qualify/undo", {})
     assert status == 200 and undo["written"] is False and undo["id"] == 1
-    status, undo = _post(page, "/api/qualify/undo", {"confirm": True})
+    assert _post(page, "/api/qualify/undo", {"confirm": True})[0] == 422  # which change? only the preview says
+    status, undo = _post(page, "/api/qualify/undo", {"confirm": True, "id": undo["id"]})
     assert status == 200 and undo["written"] is True
     assert (demo / "profiles.yaml").read_text() == PROFILES
 

@@ -64,6 +64,19 @@ def test_url_traps(url, code):
     assert traps.url_trap(url, **LIM) == code
 
 
+def test_simhash_is_the_vote_of_every_bit():
+    """Against the plain count, bit by bit: a stored fingerprint must stay comparable with a new one."""
+    import hashlib
+    for text in ("", "one", "one two", "tide survey harbour ledger " * 7, " ".join(str(i * i) for i in range(400))):
+        words = text.split()
+        shingles = [" ".join(words[i:i + 3]) for i in range(max(1, len(words) - 2))] if words else [""]
+        votes = [0] * 64
+        for s in shingles:
+            h = int.from_bytes(hashlib.blake2b(s.encode(), digest_size=8).digest(), "big")
+            votes = [v + (1 if h >> bit & 1 else -1) for bit, v in enumerate(votes)]
+        assert traps.simhash(text.encode()) == sum(1 << bit for bit, v in enumerate(votes) if v > 0)
+
+
 def test_simhash_tells_near_copies_from_different_pages():
     a = b"<html><p>" + b" ".join(b"word%d" % i for i in range(1000)) + b"</p></html>"
     b = a.replace(b"word7 ", b"other ")

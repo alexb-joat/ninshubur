@@ -7,6 +7,7 @@ import json
 import os
 
 import pytest
+import yaml
 
 from ninshubur import admission
 from ninshubur.db import connect
@@ -178,3 +179,34 @@ def test_a_first_sources_add_with_no_config_makes_no_backup(cli, home):
     code, out = cli(*ADD)
     assert code == 0, out
     assert list(home.glob("config.yaml.bak-*")) == [] and "saved as" not in out
+
+
+def test_a_renewed_review_is_named_until_sources_test_passes_and_then_the_stop_is_over(cli, home):
+    def config(day):
+        src = DEFAULT_SOURCES["acme-jobs"]
+        write_config(home, {"acme-jobs": {**src, "trust": {**src["trust"], "reviewed_at": day}}}, admit=False)
+
+    config("2026-01-01")
+    conn = connect(home)
+    conn.execute("INSERT INTO admissions(source, record_hash, adapter, reviewer, admitted_at, checks_json, how, version) "
+                 "VALUES ('acme-jobs', 'of an older trust block', 'greenhouse', 'alex', 1, '[]', 'sources test', '0')")
+    conn.commit()
+    conn.close()
+    cli("run")
+    code, out = cli("health")
+    assert code == 1 and "Past the review date: acme-jobs" in out
+    config("2026-10-12")
+    code, out = cli("health")
+    assert code == 1 and "not tested since: acme-jobs" in out
+    assert cli("sources", "test", "acme-jobs")[0] == 0
+    code, out = cli("health")
+    assert code == 0, out
+    assert "health ok" in cli("sources", "review", "acme-jobs")[1]
+
+
+def test_sources_add_replace_leaves_a_paused_source_paused(cli, home):
+    _answer_status_gh(cli)
+    cli(*ADD)
+    assert cli("sources", "disable", "status-gh")[0] == 0
+    assert cli(*ADD, "--replace")[0] == 0
+    assert yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8"))["sources"]["status-gh"]["enabled"] is False

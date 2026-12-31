@@ -44,6 +44,18 @@ def test_a_page_in_microdata_lists_its_paths_the_same_way():
         "validFrom": (["2027-04-09T00:30:00+02:00"], "datetime")}
 
 
+@pytest.mark.parametrize(("path", "values"), [
+    ("price", ["1,649"]),                   # a litre of petrol at 1.649
+    ("latitude", ["52,520"]), ("ratingValue", ["4,625"]), ("weight.value", ["1,250"]),
+    ("mileage", ["91,450"]), ("mileage", ["950", "91,450"])])   # thousands, but the page can't say so: a person may still choose int
+def test_a_number_with_a_comma_is_offered_as_text_because_it_may_be_a_decimal(path, values):
+    head, _, rest = path.partition(".")
+    things = [{"@type": "Product", head: {rest: v} if rest else v} for v in values]
+    page = f'<script type="application/ld+json">{json.dumps(things)}</script>'
+    found = ordertry.read_paths(InProcess(), page.encode(), "text/html", "https://a.example/", ("Product",))["Product"]
+    assert [(p.path, p.type, p.values) for p in found] == [(path, "str", values)]
+
+
 def test_a_type_is_offered_only_when_every_value_shown_reads_as_it():
     page = """<script type="application/ld+json">[
       {"@type": "Product", "name": "A", "price": "12.50", "made": "2026-01-02", "tags": ["x", "y"], "sold": true, "code": "7"},

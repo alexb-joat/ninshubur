@@ -12,6 +12,7 @@ import os
 import stat
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -169,6 +170,43 @@ def test_a_replace_the_system_refuses_for_a_moment_is_tried_again(home, monkeypa
     score.store_today(home, NOW)
     assert len(calls) == 3 and len((home / "score" / "daily.jsonl").read_text().splitlines()) == 1
     assert not list((home / "score").glob("*.tmp"))
+
+
+@pytest.mark.parametrize("name", ["read_bytes", "open"])
+def test_a_read_the_system_refuses_for_a_moment_is_tried_again_and_loses_no_day(home, monkeypatch, name):
+    """Windows refuses to open the file while another writer replaces it."""
+    path = home / "score" / "daily.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"day": "2026-01-01"}\n', encoding="utf-8")
+    left = [2]
+    real_bytes, real_open = Path.read_bytes, open
+
+    def refuse(p):
+        if Path(p) == path and left[0]:
+            left[0] -= 1
+            raise PermissionError(13, "Permission denied", str(p))
+    if name == "read_bytes":
+        monkeypatch.setattr(Path, "read_bytes", lambda self: (refuse(self), real_bytes(self))[1])
+    else:  # the second reading of the file, by ``read_jsonl``
+        monkeypatch.setattr("builtins.open", lambda p, *a, **k: (refuse(p) if isinstance(p, Path) else None, real_open(p, *a, **k))[1])
+    monkeypatch.setattr(score, "REPLACE_TRIES", 5)
+    score.store_today(home, NOW)
+    assert [json.loads(x)["day"] for x in path.read_text(encoding="utf-8").splitlines()] == ["2026-01-01", "2026-12-01"]
+
+
+def test_a_read_that_stays_refused_leaves_the_history_as_it_is(home, monkeypatch):
+    path = home / "score" / "daily.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'{"day": "2026-01-01"}\n')
+
+    def refused(self):
+        raise PermissionError(13, "Permission denied", str(self))
+    with monkeypatch.context() as mp:
+        mp.setattr(score, "REPLACE_TRIES", 3)
+        mp.setattr(Path, "read_bytes", refused)
+        with pytest.raises(PermissionError):
+            score.store_today(home, NOW)
+    assert path.read_bytes() == b'{"day": "2026-01-01"}\n'
 
 
 def test_a_replace_that_stays_refused_raises_and_leaves_no_temp_file(home, monkeypatch):
@@ -463,3 +501,58 @@ def test_the_tab_script_is_served_and_draws_text_only():
 def test_the_tab_script_file_is_served(page):
     status, head, body = page.get("/static/score.js")
     assert status == 200 and head["content-type"].startswith("text/javascript") and b"pg-performance" in body
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs file rights that bind this user")
+def test_a_score_history_that_cannot_be_opened_is_not_replaced_by_one_row(home, capsys, monkeypatch):
+    monkeypatch.setenv("NINSHUBUR_HOME", str(home))
+    path = score.store_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"day": "2026-01-01"}\n', encoding="utf-8")
+    path.chmod(0)
+    try:
+        code = main(["score"])
+    finally:
+        path.chmod(0o600)
+    out = capsys.readouterr()
+    assert path.read_text(encoding="utf-8") == '{"day": "2026-01-01"}\n'
+    assert code == 1 and f"today's row was not stored: cannot use {path}: Permission denied" in out.err and "Traceback" not in out.err
+
+
+ROWS = '{"day": "2026-01-01"}\n{"day": "2026-01-02"}\n'
+
+
+@pytest.mark.parametrize("data", [ROWS.encode("utf-16"), ROWS.encode("utf-16-le"), ROWS.encode("utf-8-sig"), b"no rows at all\n",
+                                  ROWS.encode() + b'{"day": "2026-01-03", "note": "Andr\xe9"}\n'],
+                         ids=["UTF-16", "UTF-16 without a mark", "UTF-8 with a mark", "no rows", "one line in cp1252"])
+def test_a_score_history_in_another_encoding_is_not_replaced(home, capsys, monkeypatch, data):
+    monkeypatch.setenv("NINSHUBUR_HOME", str(home))
+    path = score.store_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    code = main(["score"])
+    err = capsys.readouterr().err
+    assert path.read_bytes() == data
+    assert code == 1 and f"today's row was not stored: cannot use {path}: " in err and "Save the file again as UTF-8" in err
+    assert err.count("\n") == 1
+
+
+def test_urls_of_a_site_that_refused_its_probes_are_not_said_to_return(tmp_path):
+    """``probe_no_answer`` is an environment code, but ``resume_sites`` reopens a site only when its last probe met a transport fault."""
+    _stop_site(tmp_path, "wall.example", "probe_no_answer: 3 probes without an answer (last: robots_disallow)", 40, at(1))
+    rep = score.losses(tmp_path, NOW, 12)
+    by = {e["cause"]: e for e in rep["causes"]}["probe_no_answer"]
+    assert (by["urls_held"], by["cost"], by["urls_return"]) == (40, 40, False)
+    assert "they return" not in "\n".join(score.loss_lines(rep))
+    _stop_site(tmp_path, "slow.example", "probe_no_answer: 3 probes without an answer (last: ConnectTimeout)", 5, at(1))
+    rep = score.losses(tmp_path, NOW, 12)
+    by = {e["cause"]: e for e in rep["causes"]}["probe_no_answer"]
+    assert (by["urls_held"], by["sites_held"], by["urls_back"], by["cost"], by["urls_return"]) == (45, 2, 5, 40, False)
+    assert "45 URLs dropped on 2 sites (5 of them return when their site reopens; those are not in the cost)" in "\n".join(score.loss_lines(rep))
+
+
+def test_one_day_is_a_day_and_items_without_a_usable_time_are_not_called_none(tmp_path):
+    s = score.summary(tmp_path, NOW, 1)
+    assert " in 1 day (" in "\n".join(score.lines(s))
+    s["publication_to_stored"] = {**s["publication_to_stored"], "n": 0, "left_out": 4}
+    assert "not recorded: no explorer item with a usable publication time (n=0, 4 left out)" in "\n".join(score.lines(s))

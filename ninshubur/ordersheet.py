@@ -10,7 +10,8 @@ empty cell the page has a value for.
 
 The draw is by the seed alone (a hash, as in ``labelsheet``), each site giving its share, so nobody picks the good rows. An answer that
 can't be read is named with its row and nothing is counted: no answer is guessed. The sheet leaves out what the table leaves out (records
-a detector flagged) and goes through the exports' formula guard. Neither command fetches anything or writes to the database."""
+a detector flagged, rows with a word of the order's ``leave_out`` or failing its ``keep``, whose number is printed) and goes through the exports' formula guard.
+Neither command fetches anything or writes to the database."""
 from __future__ import annotations
 
 import csv
@@ -48,7 +49,7 @@ def rows_of(conn: sqlite3.Connection, order, now: float) -> list[dict]:
     out = []
     for r in order_table(conn, order, now)["rows"]:
         a = pages.get(r["id"], {})
-        other = a.get("read_on") if isinstance(a.get("read_on"), dict) else {}
+        other = r.get("read_on", {})
         out.append({**r, "look": " | ".join([str(a.get("page") or ""), *(f"{n}: {p}" for n, p in other.items() if n in order.fields)])})
     return out
 
@@ -67,12 +68,15 @@ def draw(rows: list[dict], n: int, seed: int) -> list[dict]:
 def render(order, rows: list[dict]) -> str:
     from . import money
     from .export import render_csv_table
+    from .orderkeep import UNCLEAR
     names = list(order.fields)
+    mark = [UNCLEAR] if order.keep else []    # why a condition could not judge the row; last, so the answers stand where they stood
 
     def cell(v):   # an amount with its currency, as a person writes it
         return money.text(v) if isinstance(v, dict) else v
-    return render_csv_table([*FIRST, *names, FITS, WRONG, NOTE],
-                            [[n, r["look"], *(cell(r["fields"].get(f)) for f in names), None, None, None] for n, r in enumerate(rows, 1)])
+    return render_csv_table([*FIRST, *names, FITS, WRONG, NOTE, *mark],
+                            [[n, r["look"], *(cell(r["fields"].get(f)) for f in names), None, None, None, *(r[k] for k in mark)]
+                             for n, r in enumerate(rows, 1)])
 
 
 # -- the answers ---------------------------------------------------------------------------------------------------------
@@ -84,7 +88,7 @@ class Score:
     fit: int = 0
     clean: int = 0                  # rows that fit, with no column named
     columns: dict[str, dict[str, int]] = field(default_factory=dict)    # of the rows that fit: filled, empty, wrong, missing
-    notes: list[tuple[int | str, str]] = field(default_factory=list)    # by the sheet's own row number
+    notes: list[tuple[int | str, str]] = field(default_factory=list)    # by the sheet's own row number, as the errors are named
     repeats: int = 0                # lines left out because they give a row's answer again
     not_judged: list[str] = field(default_factory=list)     # the order's fields that are not on the sheet
 
@@ -254,16 +258,21 @@ def _share(k: int, n: int, whole: bool) -> str:
     return f"{f'{k} of {n}':<9} {100 * k / n:.0f}%" + ("" if whole else f" [{100 * lo:.0f}–{100 * hi:.0f}]")
 
 
-def lines(s: Score, order, now_rows: int) -> list[str]:
-    """What ``order score`` prints. With every row of the order answered the shares are the table's own, so no interval is given."""
+def lines(s: Score, order, now_rows: int, left_out: str = "") -> list[str]:
+    """What ``order score`` prints. With every row of the order answered the shares are the table's own, so no interval is given.
+    ``left_out`` says which rows the order's words and conditions took out of the table: the sheet may hold them, so then the shares are not
+    its own."""
     out = [f"{s.answered} of {s.rows} rows answered; the order has {now_rows} rows now"]
     if not s.answered:
         return [*out, "no row is answered yet: write yes or no under “" + FITS + "”"]
-    whole = s.answered == s.rows == now_rows == s.in_table and not s.not_judged
+    whole = s.answered == s.rows == now_rows == s.in_table and not s.not_judged and not left_out
     gone = s.rows - s.in_table
     if s.repeats:
         out.append(f"{s.repeats} {'line repeats' if s.repeats == 1 else 'lines repeat'} a row and its answer, so "
                    f"{'it was' if s.repeats == 1 else 'they were'} not counted again")
+    if left_out:
+        what = "words or conditions" if order.keep else "words"
+        out.append(f"{left_out}. A sheet drawn before the {what} were set may hold such rows; `ninshubur order sheet {order.id}` draws a new one")
     out += [f"  what was asked for        {_share(s.fit, s.answered, whole)}",
             f"  nothing wrong or missing  {_share(s.clean, s.fit, whole)}, of the rows that fit"]
     if gone:
@@ -288,17 +297,40 @@ def lines(s: Score, order, now_rows: int) -> list[str]:
 
 # -- the commands --------------------------------------------------------------------------------------------------------
 def _order_and_rows(args, app):
+    """The order, its rows, and what its ``leave_out`` words and its conditions keep out of the table: how many rows by each, and in words."""
     from .db import connect_readonly
     from .orders import load
+    from .results import order_keep, order_words
     order = load(app.home, args.id)
     try:
         conn = connect_readonly(app.home)
     except (FileNotFoundError, sqlite3.Error):
-        return order, []
+        return order, [], {}, ""
     try:
-        return order, rows_of(conn, order, app.now())
+        now = app.now()
+        said = {"left_out_by_words": order_words(conn, order)[1] if order.leave_out else {},
+                "left_out_by_keep": order_keep(conn, order, now)[1] if order.keep else {}}
+        said = {key: x for key, x in said.items() if x.get("rows")}
+        return order, rows_of(conn, order, now), {key: len(x["rows"]) for key, x in said.items()}, "; ".join(x["line"] for x in said.values())
     finally:
         conn.close()
+
+
+def _detector_notes(app, order) -> list[str]:
+    """What the detectors keep out of the table the sheet is drawn from (``results.detector_lines``)."""
+    from .db import connect_readonly
+    from .results import detector_lines, order_table, with_stopped
+    table = {"order": order.id, "left_out": 0}
+    try:
+        conn = connect_readonly(app.home)
+    except (FileNotFoundError, sqlite3.Error):
+        pass
+    else:
+        try:
+            table = order_table(conn, order, app.now())
+        finally:
+            conn.close()
+    return detector_lines(with_stopped(app.home, table))
 
 
 def cmd_sheet(args, app) -> int:
@@ -306,12 +338,13 @@ def cmd_sheet(args, app) -> int:
     from .logs import write_private
     from .orders import OrderError
     try:
-        order, rows = _order_and_rows(args, app)
+        order, rows, _, left_out = _order_and_rows(args, app)
     except OrderError as e:
         print(f"order sheet: {e}", file=sys.stderr)
         return 2
+    flags = _detector_notes(app, order)
     if not rows:
-        print(f"order sheet: order {order.id} has no row yet", file=sys.stderr)
+        print(f"order sheet: order {order.id} has no row {'left: ' + left_out if left_out else 'yet'}", *flags, sep="\n", file=sys.stderr)
         return 1
     out = Path(args.out) if args.out else app.home / "feeds" / f"order-sheet-{order.id}-seed{args.seed}.csv"   # `forget` lists the files under feeds/
     if out.exists():
@@ -325,6 +358,7 @@ def cmd_sheet(args, app) -> int:
         print(f"order sheet: cannot write {out}: {e.strerror or e}", file=sys.stderr)
         return 2
     print("\n".join([f"{out}: {len(picked)} of {len(rows)} rows of order {order.id}, drawn by seed {args.seed}",
+                     *([f"{left_out}; `ninshubur order results {order.id} --left-out` lists them"] if left_out else []), *flags,
                      "", "A note to send with it:",
                      f"  You asked: {order.question}",
                      "  Each row was read on the page under “look here”. Open it and compare.",
@@ -341,12 +375,13 @@ def cmd_score(args, app) -> int:
 
     from .orders import OrderError
     try:
-        order, rows = _order_and_rows(args, app)
+        order, rows, gone, left_out = _order_and_rows(args, app)
         got = read(Path(args.sheet), order, rows)
     except (OrderError, SheetError) as e:
         print("\n".join(f"order score: {x}" for x in str(e).split("\n")), file=sys.stderr)
         return 2
-    print(json.dumps({"order": order.id, "rows_now": len(rows), **asdict(got)}, ensure_ascii=True) if args.json else "\n".join(lines(got, order, len(rows))))
+    print(json.dumps({"order": order.id, "rows_now": len(rows), **gone, **asdict(got)}, ensure_ascii=True) if args.json else
+          "\n".join(lines(got, order, len(rows), left_out)))
     return 0
 
 

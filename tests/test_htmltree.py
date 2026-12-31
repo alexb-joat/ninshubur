@@ -2,9 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
-from ninshubur.parse.htmltree import card_groups, json_ld, microdata, parse_html
+import pytest
+
+from ninshubur.parse.htmltree import MAX_TEXT, card_groups, json_ld, microdata, parse_html
 
 S = Path(__file__).parent / "samples" / "event_sites"
 M = Path(__file__).parent / "malicious" / "event_sites"
@@ -59,3 +62,63 @@ def test_microdata():
 def test_garbage_input_does_not_raise():
     for raw in (b"", b"\xff\xfe\x00garbage<<<>>>", b"<" * 50_000, b"<a <b <c", "<p>ok</p>".encode("utf-16")):
         parse_html(raw)
+
+
+def _shape(node) -> str:
+    own = "".join(t.strip() for t in node.texts)
+    return f"{node.tag}({own}{' '.join(_shape(c) for c in node.children)})"
+
+
+@pytest.mark.parametrize("left_out, written", [
+    ("<table><tr><th>A<th>B<tr><td>1<td>2</table><p>x</p>",
+     "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table><p>x</p>"),
+    ("<table><thead><tr><th>A<tbody><tr><td><b>1<tr><td>2</table>",
+     "<table><thead><tr><th>A</th></tr></thead><tbody><tr><td><b>1</b></td></tr><tr><td>2</td></tr></tbody></table>"),
+    ("<table><tr><td>1<table><tr><td>in<td>ner</table><td>2</table>",
+     "<table><tr><td>1<table><tr><td>in</td><td>ner</td></tr></table></td><td>2</td></tr></table>"),
+    ("<ul><li>a<ul><li>b<li>c</ul><li>d</ul>", "<ul><li>a<ul><li>b</li><li>c</li></ul></li><li>d</li></ul>"),
+    ("<dl><dt>a<dd>1<dt>b<dd>2</dl>", "<dl><dt>a</dt><dd>1</dd><dt>b</dt><dd>2</dd></dl>"),
+])
+def test_a_page_may_leave_out_closing_tags(left_out, written):
+    assert _shape(parse_html(left_out).root) == _shape(parse_html(written).root)
+
+
+def test_a_long_table_without_closing_tags_is_read_to_its_end():
+    doc = parse_html("<table>" + "<tr><td>a<td>b" * 500 + "</table>")
+    assert len(doc.find_all("tr")) == 500 and not doc.limited
+
+
+@pytest.mark.parametrize("tag", [
+    '<embed src="/l.swf">', "<embed/>", "<svg class='logo'/>", "<math/>", "<object><embed></object>",
+    "<object><embed></embed></object>", "<svg><svg/></svg>", "<svg><script/><style/><iframe/></svg>",
+    "<svg><g><embed></g></svg>", "<video><svg/><math/></video>", "</embed>",
+])
+def test_an_element_with_no_end_tag_does_not_swallow_the_rest_of_the_page(tag):
+    doc = parse_html(f"<header>{tag}</header><h2>Open roles</h2><a href='/r/1'>Welder wanted</a>")
+    assert doc.text() == "Open roles Welder wanted" and [h for h, _, _ in doc.links()] == ["/r/1"]
+
+
+@pytest.mark.parametrize("page", [
+    "<svg><text>no</text><svg></svg><text>no</text></svg>", "<svg><svg/><a href='/no'>no</a></svg>",
+    "<math><mi>no</mi><svg/><mi>no</mi></math>", "<object><embed></embed>no</object>", "<object><embed/>no</object>",
+    "<svg/><script>no</script><style>no</style><!-- no -->", "<script/>no</script>", "<iframe/>no</iframe>",
+    "<object><object/>no</object>no</object>",
+])
+def test_what_a_dropped_element_holds_stays_unread(page):
+    doc = parse_html(f"{page}<p>yes</p>")
+    assert doc.text() == "yes" and doc.links() == []
+
+
+def test_a_page_of_loose_less_than_signs_costs_in_step_with_its_size():
+    """html.parser hands each of them on as a text of its own, and an element's texts were counted again for every one: 40,000
+    held the reader for 5 seconds, and the event sites' reader has no time limit."""
+    began = time.process_time()
+    doc = parse_html("<p>" + "<" * 40_000 + "</p><p>after</p>")
+    assert time.process_time() - began < 2
+    p, after = doc.find_all("p")
+    assert "".join(p.texts) == "<" * MAX_TEXT and len(p.texts) == len(p.text_at) and after.texts == ["after"]
+
+
+def test_an_element_keeps_texts_until_they_reach_the_limit():
+    doc = parse_html("<p>" + "a" * (MAX_TEXT - 1) + "<br>" + "b" * (2 * MAX_TEXT) + "<br>c</p>")
+    assert [len(t) for t in doc.find_all("p")[0].texts] == [MAX_TEXT - 1, MAX_TEXT]  # the one that crosses it is kept, no later one

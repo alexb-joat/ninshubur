@@ -13,7 +13,8 @@
 
   const S = {
     loaded: false, loading: false, error: '', profiles: [], profile: '', defaults: ['yes', 'no', 'unsure'],
-    saved: null, hash: '', form: null, drafts: {},
+    saved: null, form: null, base: null, // the file's block, the form, and the block the form started from
+    drafts: {}, // profile -> {form, base}, only where something was typed
     preview: null, previewing: false, previewSeq: 0,
     tried: null, info: null, rows: [], running: false, runningKey: null, tryError: '', filter: 'all', samples: 'decided',
   };
@@ -41,17 +42,45 @@
     question: String((b && b.question) || '').trim(), subject: String((b && b.subject) || 'company').trim(),
     labels: ((b && b.labels) || S.defaults).map(lab), must: rules(((b && b.must) || []).map(String)), must_not: rules(((b && b.must_not) || []).map(String)),
   });
+  const formOf = (f) => JSON.stringify(norm({ ...f, labels: labelsOf(f) }));
   const FIELDS = ['question', 'subject', 'labels', 'must', 'must_not'];
   function changed() {
     if (!S.form) return [];
     const a = norm(toBlock(S.form)), b = norm(S.saved);
     return FIELDS.filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
   }
+  /* The question was saved elsewhere (another tab, an editor) after this edit was started: nothing is applied until the person
+     has seen the edit against the question the file holds now. */
+  const stale = () => changed().length > 0 && JSON.stringify(norm(S.base)) !== JSON.stringify(norm(S.saved));
+  function rebase() {
+    S.base = S.saved;
+    if (changed().length) S.drafts[S.profile] = { form: S.form, base: S.base }; else delete S.drafts[S.profile];
+  }
+  /* An apply was written: that block is the saved question from now on, and words typed since the press are an edit of it. */
+  function applied(name, block) {
+    const kept = S.drafts[name];
+    if (kept && formOf(kept.form) === JSON.stringify(norm(block))) delete S.drafts[name]; else if (kept) kept.base = block;
+    if (name === S.profile) { S.saved = S.base = block; drawHead(); drawPreview(); }
+    load(S.profile);
+  }
+  /* The server refused because the file holds another question than the edit started from, and sent that question along. */
+  function savedElsewhere(name, res) {
+    if (res.ok || !res.body || res.body.saved === undefined) return false;
+    if (name !== S.profile) return true; // that profile is read again when it is picked
+    S.saved = res.body.saved;
+    if (!changed().length) rebase();
+    S.preview = null;
+    markChanged(); drawHead(); drawPreview(); drawTryHead();
+    return true;
+  }
 
   /* ---- loading ---- */
+  let loadSeq = 0;
   async function load(profile) {
+    const seq = ++loadSeq; // a newer pick asked again: the older answer belongs to a profile that is no longer shown
     S.loading = true;
     const list = await X.get('/api/qualify');
+    if (seq !== loadSeq) return;
     if (!list.ok) { S.error = list.body.error || 'The prompt editor could not be read.'; S.loading = false; S.loaded = true; draw(); return; }
     S.profiles = list.body.profiles || [];
     S.defaults = list.body.labels_default || S.defaults;
@@ -59,12 +88,14 @@
     S.error = S.profiles.length ? '' : 'No profile yet: add one to profiles.yaml, then reload this page.';
     if (S.profile) {
       const one = await X.get('/api/qualify?profile=' + encodeURIComponent(S.profile));
+      if (seq !== loadSeq) return;
       if (!one.ok) S.error = one.body.error || 'The profile could not be read.';
       else {
         S.saved = one.body.block || null;
-        S.hash = one.body.hash || '';
-        S.form = S.drafts[S.profile] || fromBlock(S.saved);
-        S.drafts[S.profile] = S.form;
+        const kept = S.drafts[S.profile];
+        S.form = kept ? kept.form : fromBlock(S.saved);
+        S.base = kept ? kept.base : S.saved;
+        if (!changed().length || !stale()) rebase();
       }
     }
     S.loading = false;
@@ -77,6 +108,8 @@
     if (name === S.profile) return;
     S.profile = name;
     S.saved = null; S.form = null; S.tried = null; S.rows = []; S.info = null; S.tryError = '';
+    S.preview = null; S.previewSeq++;
+    draw();
     load(name);
   }
 
@@ -88,13 +121,15 @@
   }
   async function askPreview() {
     if (!S.form || !S.profile) return;
-    if (!changed().length) { S.preview = null; S.previewing = false; drawPreview(); drawHead(); return; }
+    if (!changed().length || stale()) { S.preview = null; S.previewing = false; drawPreview(); drawHead(); return; }
     const seq = ++S.previewSeq;
     S.previewing = true;
     drawPreview();
-    const res = await X.post('/api/qualify/preview', { profile: S.profile, block: toBlock(S.form) });
+    const name = S.profile;
+    const res = await X.post('/api/qualify/preview', { profile: name, block: toBlock(S.form), saved: S.base });
     if (seq !== S.previewSeq) return;
     S.previewing = false;
+    if (savedElsewhere(name, res)) return;
     S.preview = res;
     drawPreview();
   }
@@ -126,8 +161,8 @@
 
   function drawHead() {
     if (!els.head) return;
-    const n = changed().length;
-    const undo = h('button', { class: 'btn sm', type: 'button', disabled: !S.profile }, 'Undo last change…');
+    const n = changed().length, held = els.undo && document.activeElement === els.undo;
+    const undo = els.undo = h('button', { class: 'btn sm', type: 'button', disabled: !S.profile }, 'Undo last change…');
     undo.addEventListener('click', undoFlow);
     put(els.head,
       h('h1', { class: 'title' }, 'Prompts'),
@@ -135,6 +170,7 @@
       n ? h('span', { class: 'chip info' }, plural(n, 'change', 'changes') + ', not saved') : null,
       h('span', { class: 'dim small' }, 'preview → confirm → write, with a backup, an audit line and undo'),
       h('span', { class: 'sp' }), undo);
+    if (held) undo.focus();
   }
 
   function input(key, props) {
@@ -189,6 +225,7 @@
     for (const k of ['subject', 'labels', 'question']) els.inputs[k].classList.toggle('on', c.includes(k));
   }
   function edited() {
+    if (changed().length) S.drafts[S.profile] = { form: S.form, base: S.base }; else rebase();
     markChanged();
     drawHead();
     S.previewing = true;
@@ -210,11 +247,16 @@
   }
   function drawPreview() {
     if (!els.preview) return;
-    const n = changed().length;
+    const n = changed().length, held = els.apply && document.activeElement === els.apply;
     let body;
     if (!S.form) body = h('p', { class: 'empty' }, '—');
     else if (!n) body = h('p', { class: 'empty' }, 'No change yet. Edit the question on the left; the change shows here line by line before anything is written.');
-    else if (S.previewing || !S.preview) body = h('p', { class: 'empty' }, 'Reading the change…');
+    else if (stale()) {
+      const compare = h('button', { class: 'btn sm', type: 'button' }, 'Compare with the saved question');
+      compare.addEventListener('click', () => { rebase(); S.previewing = true; drawPreview(); schedulePreview(0); });
+      body = h('div', { role: 'status' }, h('p', null, st('warn', 'Saved elsewhere'), ' The saved question of ' + S.profile + ' changed after you started this edit. Your edit is still in the boxes.'),
+        h('p', null, compare), h('p', { class: 'dim small' }, 'Discard loads the saved question instead.'));
+    } else if (S.previewing || !S.preview) body = h('p', { class: 'empty' }, 'Reading the change…');
     else if (!S.preview.ok) {
       const b = S.preview.body || {};
       const why = b.refusals && b.refusals.length ? b.refusals : [b.error || 'The change could not be checked.'];
@@ -222,13 +264,14 @@
     } else if (S.preview.body.nothing) body = h('p', { class: 'empty' }, 'The saved question already reads exactly like this; the file is left as it is.');
     else body = h('div', { class: 'pp-diff', role: 'region', 'aria-label': 'What changes in profiles.yaml', tabindex: 0 }, diffLines(S.preview.body.diff));
     const discard = h('button', { class: 'btn', type: 'button', disabled: !n }, 'Discard');
-    discard.addEventListener('click', () => { S.form = fromBlock(S.saved); S.drafts[S.profile] = S.form; S.preview = null; drawForm(); drawHead(); drawPreview(); drawTryHead(); });
+    discard.addEventListener('click', () => { S.form = fromBlock(S.saved); rebase(); S.preview = null; drawForm(); drawHead(); drawPreview(); drawTryHead(); });
     const tryB = h('button', { class: 'btn', type: 'button', disabled: !canTry() }, 'Try it');
     tryB.addEventListener('click', tryFlow);
-    const apply = h('button', { class: 'btn pri', type: 'button', disabled: !(n && validEdit()) }, 'Apply…');
+    const apply = els.apply = h('button', { class: 'btn pri', type: 'button', disabled: !(n && validEdit()) }, 'Apply…');
     apply.addEventListener('click', applyFlow);
     put(els.preview, body, h('div', { class: 'bar' },
       h('span', { class: 'dim small' }, 'Nothing is written yet. Apply keeps a backup and can be undone.'), h('span', { class: 'sp' }), discard, tryB, apply));
+    if (held && !apply.disabled) apply.focus();
   }
 
   /* ---- apply and undo, each preview → confirm ---- */
@@ -241,31 +284,39 @@
     return h('p', { class: 'dim' }, plural(add, 'line', 'lines') + ' added, ' + plural(del, 'line', 'lines') + ' removed, all inside the qualify: block (the diff is on the page behind this).');
   }
   function applyFlow() {
-    const block = toBlock(S.form);
+    const name = S.profile, block = toBlock(S.form);
     X.ask({
-      title: 'Change the question of ' + S.profile + '?', path: '/api/qualify', payload: { profile: S.profile, block },
-      confirm: (b) => ({ expect: b.before }), confirmText: 'Apply the change', extra: (b) => counts(b.diff),
-      done: (res) => { if (res.ok && res.body.written) { delete S.drafts[S.profile]; load(S.profile); } },
+      title: 'Change the question of ' + name + '?', path: '/api/qualify', payload: { profile: name, block, saved: S.base },
+      confirm: (b) => ({ expect: b.before }), confirmText: 'Apply the change', extra: (b) => counts(b.diff), refused: (res) => savedElsewhere(name, res),
+      reread: () => load(S.profile), back: () => (els.apply.disabled ? els.undo : els.apply),
+      done: (res) => { if (savedElsewhere(name, res)) return; if (res.ok && res.body.written) applied(name, block); },
     });
   }
   function undoFlow() {
-    const dirty = changed().length > 0;
+    const name = S.profile, typed = changed().length ? JSON.stringify(S.form) : null;
     X.ask({
-      title: 'Undo the last change?', path: '/api/qualify/undo', payload: {},
+      title: 'Undo the last change?', path: '/api/qualify/undo', payload: {}, confirm: (b) => ({ id: b.id }),
       confirmText: (b) => (b.id ? 'Undo change #' + b.id : 'Undo'),
-      extra: () => (dirty ? h('p', null, st('warn', 'Your edit on this page'), ' is replaced by the question the file holds after the undo.') : null),
-      done: (res) => { if (res.ok && res.body.written) { delete S.drafts[S.profile]; load(S.profile); } },
+      extra: (b) => (typed && b.profile === name ? h('p', null, st('warn', 'Your edit on this page'), ' is replaced by the question the file holds after the undo.')
+        : S.drafts[b.profile] ? h('p', null, 'Your edit of ' + b.profile + ' stays, not saved.') : null),
+      reread: () => load(S.profile), back: () => els.undo,
+      done: (res) => {
+        if (!res.ok || !res.body.written) return;
+        const kept = S.drafts[name];
+        if (res.body.profile === name && kept && JSON.stringify(kept.form) === typed) delete S.drafts[name]; // only the edit the dialog named
+        load(S.profile);
+      },
     });
   }
 
   /* ---- Try it ---- */
   function tryFlow() {
     if (!canTry()) return;
-    const block = toBlock(S.form);
+    const name = S.profile, block = toBlock(S.form);
     X.ask({
-      title: 'Try this question?', path: '/api/tryit', payload: { profile: S.profile, block, samples: S.samples, compare: true },
+      title: 'Try this question?', path: '/api/tryit', payload: { profile: name, block, samples: S.samples, compare: true },
       confirmText: (b) => 'Try it on ' + plural((b.companies || []).length, 'company', 'companies'), closeOnDone: true,
-      done: (res) => start(res.body, block),
+      done: (res) => { if (res.ok && name === S.profile) start(res.body, block); },
     });
   }
   function start(info, block) {

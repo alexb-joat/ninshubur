@@ -1,0 +1,235 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Where an order's field paths and a page's own shape differ by one step (``ninshubur/explorer/extract.py``): the thing's name kept under
+another property than ``name``, and a plain text where the path asks for a
+name inside it; and a count beside a column with the same word. The pages are invented."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from ninshubur.explorer import extract
+
+BASE = "https://quay.example/open"
+NAMES = [("JobPosting", "title"), ("Article", "headline"), ("Organization", "legalName"), ("Demand", "itemOffered.name")]
+
+
+def read(body: str, kind: str = "JobPosting", name: str = "title", *, field: str = "name", facts=("metal", "weight"), types=None,
+         more=None) -> list[dict]:
+    fields = {field: {"type": "str"}, "url": {"type": "url"}, **{n: {"type": (types or {}).get(n, "str")} for n in (*facts, *(more or {}))}}
+    how = {"recipes": "off", "person_fields": "off", "structured": {"types": [kind], "map": {field: name, "url": "url", **(more or {})}}}
+    return extract.extract(f"<html><body>{body}</body></html>".encode(), BASE, "text/html", extract.sent_how(how, fields))["mapped"]
+
+
+def ld(kind: str, **told) -> str:
+    return f'<script type="application/ld+json">{json.dumps({"@type": kind, **told})}</script>'
+
+
+def under(path: str, text: str) -> dict:
+    first, _, rest = path.partition(".")
+    return {first: {rest: text} if rest else text}
+
+
+def table(*rows: str) -> str:
+    """A table from lines such as ``Name | Metal``, the first of them its headings."""
+    cells = [[c.strip() for c in row.split("|")] for row in rows]
+    tags = ["th"] + ["td"] * (len(rows) - 1)
+    return "<table>" + "".join(f"<tr>{''.join(f'<{t}>{c}</{t}>' for c in row)}</tr>" for t, row in zip(tags, cells, strict=True)) + "</table>"
+
+
+def cards(*names: str, facts: str = "<p>Metal: bronze</p><p>Weight: 9 kg</p>") -> str:
+    return "".join(f"<div><h3>{n}</h3>{facts}</div>" for n in names)
+
+
+# -- the thing's name under another property -------------------------------------------------------------------------------------
+@pytest.mark.parametrize(("kind", "prop"), NAMES)
+def test_a_table_is_read_for_an_order_whose_name_is_another_property(kind, prop):
+    want = [{"name": "Tenor bell", "url": BASE, "metal": "bronze", "weight": "9 kg"}, {"name": "Treble bell", "url": BASE, "metal": "iron", "weight": "8 kg"}]
+    for label in ("Name", "Title"):
+        assert read(table(f"{label} | Metal | Weight", "Tenor bell | bronze | 9 kg", "Treble bell | iron | 8 kg"), kind, prop) == want
+
+
+@pytest.mark.parametrize(("kind", "prop"), NAMES)
+def test_blocks_are_read_for_an_order_whose_name_is_another_property(kind, prop):
+    assert [r["name"] for r in read(cards("Tenor bell", "Treble bell"), kind, prop)] == ["Tenor bell", "Treble bell"]
+
+
+def test_a_title_in_capitals_is_read_under_a_column_that_says_title():
+    assert [r["name"] for r in read(table("Title | Metal | Weight", "Bell Founder | bronze | 9 kg"))] == ["Bell Founder"]
+
+
+@pytest.mark.parametrize("body", [
+    table("Name | Metal | Weight", "Jane Roe | bronze | 9 kg", "Tom Reed | iron | 8 kg"),                  # may all be people
+    cards("Jane Roe", "Tom Reed"),
+    table("Name | Metal | Weight | Phone", "Tenor bell | bronze | 9 kg | 1"),                              # a list to reach people
+    table("Name | Metal | Weight | Role", "Jane Roe | bronze | 9 kg | Tuner"),
+    f"<h2>Our team</h2>{table('Name | Metal | Weight', 'Tenor bell | bronze | 9 kg')}",
+    f"<footer>{table('Title | Metal | Weight', 'Tenor bell | bronze | 9 kg')}</footer>",
+    f"<nav>{cards('Tenor bell', 'Treble bell')}</nav>",
+    cards("Delivery", "Contact us"),
+    table("Name | Opening hours", "Tenor bell | 9 to 5"),                                                    # nothing of the order
+])
+def test_people_and_parts_of_a_site_give_no_row_to_such_an_order(body):
+    assert read(body) == []
+
+
+def test_a_person_among_things_is_left_out():
+    assert [r["name"] for r in read(table("Name | Metal | Weight", "Tenor bell | bronze | 9 kg", "Jane Roe | iron | 8 kg"))] == ["Tenor bell"]
+    assert [r["name"] for r in read(cards("Tenor bell", "Jane Roe", "Treble bell"))] == ["Tenor bell", "Treble bell"]
+
+
+@pytest.mark.parametrize("path", ["author.name", "seller.name", "hiringOrganization.name", "brand.name", "jobTitle"])
+def test_a_name_that_is_not_the_thing_s_own_makes_no_row_and_no_address(path):
+    assert read(table("Name | Metal | Weight", "Tenor bell | bronze | 9 kg"), "Product", path) == []
+    got = read(ld("Product", **under(path, "Tenor bell")) + "<h1>Tenor bell</h1>", "Product", path)
+    assert not any("url" in r for r in got)
+
+
+@pytest.mark.parametrize(("kind", "prop"), NAMES)
+def test_a_page_about_one_thing_gives_its_address_whatever_property_names_it(kind, prop):
+    own = ld(kind, **under(prop, "Tenor bell"))
+    assert read(own + "<h1>Tenor bell</h1>", kind, prop) == [{"name": "Tenor bell", "url": BASE}]
+    for other in ("<h1>All bells</h1>", "", "<h1>Tenor bell</h1><h1>More</h1>", "<h1 hidden>Tenor bell</h1>"):
+        assert read(own + other, kind, prop) == [{"name": "Tenor bell"}], other
+    two = own + ld(kind, **under(prop, "Tenor bell - small"))
+    assert not any("url" in r for r in read(two + "<h1>Tenor bell</h1>", kind, prop))
+    assert read(ld(kind, **under(prop, "Tenor bell"), url="javascript:go()") + "<h1>Tenor bell</h1>", kind, prop) == [{"name": "Tenor bell"}]
+
+
+# -- a plain text where the path goes one step further -----------------------------------------------------------------------------
+def told(prop: str, value):
+    """What one field gets from an object that has this value, with a path one step further."""
+    head = ld("Product", name="Tenor bell", url=BASE, **{prop: value})
+    return read(head, "Product", "name", facts=(), more={"made": f"{prop}.name"})[0].get("made")
+
+
+@pytest.mark.parametrize("prop", ["maker", "publisher", "brand", "category"])
+@pytest.mark.parametrize("text", ["Abc", "Abc Works", "Harbour Press", "IKEA", "Penguin Books", "Müller AG", "Weber e.K.", "Lipa SA", "Lipa Oy",
+                                  "Smith & Sons", "Lipa Media", "Red Cross", "Anna Kowalski Studio", "Anna Kowalski Ltd", "Anna Press", "Tom Forge",
+                                  "Anna Fund", "Anna Kowalski Memorial Fund", "Anna de Vries at Studio", "Anna Kowalski (University of Lipa)",
+                                  "Anna Kowalski - Lipa College", "Петрова Анна, студия"])
+def test_a_plain_text_is_no_name_one_step_further(prop, text):
+    assert told(prop, text) is None
+
+
+def test_an_organisation_given_as_an_object_is_still_read():
+    assert told("maker", {"@type": "Organization", "name": "Abc Works"}) == "Abc Works"
+
+
+
+
+
+
+
+
+
+
+# -- a count beside a column whose label has the same word -------------------------------------------------------------------------
+def count(*rows: str, field: str = "sites", kind: str = "int") -> list:
+    """What a number field gets from each row of a table."""
+    return [r.get(field) for r in read(table(*rows), "Product", "name", facts=(field, "metal"), types={field: kind})]
+
+
+@pytest.mark.parametrize("kind", ["int", "float"])
+def test_a_number_field_takes_the_column_of_numbers(kind):
+    assert count("Name | Site | Sites | Metal", "Tenor bell | North dock | 4 | iron", "Treble bell | Quay | 1,200 | iron", kind=kind) == ["4", "1,200"]
+    assert count("Name | Sites | Site | Metal", "Tenor bell | 4 | Dock 4 | iron", "Treble bell | - | Quay | iron", "Angelus | 2 | Mill | iron",
+                 kind=kind) == ["4", None, "2"]
+    assert count("Name | Site | Sites | Metal", "Tenor bell | Quay | 4 | iron", field="number_of_sites", kind=kind) == ["4"]
+
+
+@pytest.mark.parametrize("rows", [
+    ("Name | Site | Sites | Metal", "Tenor bell | 101 | 4 | iron", "Treble bell | 102 | 2 | iron"),                     # two of numbers
+    ("Name | Site | Sites | Metal", "Tenor bell | Quay | many | iron", "Treble bell | Mill | few | iron"),              # none
+    ("Name | Site | Sites | Metal", "Tenor bell | 101 | about 5 | iron", "Treble bell | 102 | unknown | iron"),         # the other is the count
+    ("Name | Site | Site no. | Metal", "Tenor bell | Dock 1 | 101 | iron", "Treble bell | Dock 2 | 102 | iron"),        # numbers in both
+    ("Name | Site | Sites | Metal", "Tenor bell | Quay | 4 | iron", "Treble bell | Mill | 3 to 5 | iron"),              # not all numbers
+    ("Name | Site | Sites | Metal", "Tenor bell | Quay | - | iron", "Treble bell | Mill | | iron"),                     # no number at all
+    ("Name | Site | Sites | Metal", "Tenor bell | Quay | 0777 123456 | iron", "Treble bell | Mill | 0777 123457 | iron"),   # dialled
+])
+def test_a_number_field_stays_empty_when_the_cells_leave_a_doubt(rows):
+    assert set(count(*rows)) <= {None}
+
+
+def test_a_text_field_with_two_such_columns_stays_empty():
+    assert count("Name | Site | Sites | Metal", "Tenor bell | North dock | 4 | iron", kind="str") == [None]
+
+
+# -- a heading that may be a person's name ---------------------------------------------------------------------------------------
+PEOPLE = ["Anna de Vries", "Tom van Dam", "Anna van der Berg", "Juan de la Cruz", "Omar al-Farsi", "Anna De Wood", "Anna Hill", "Anna van Hall",
+          "In memory of Anna Kowalski", "Remembering Anna Kowalski", "widow Anna Kowalski", "Anna Kowalski potter", "Happy birthday Anna",
+          "Anna Kowalski, 84", "Kowalski, 84", "Anna Kowalski (1950-2026)", "Kowalski (private)", "Anna Kowalski, potter", "Kowalski, potter",
+          "Kowalski - retired teacher", "anna kowalski", "jan de vries", "Kowalski", "Anna", "A. Kowalski", "J.R. Kowalski", "Dr Kowalski",
+          "Mr Jan Kowalski", "Kowalski Anna", "Anna Kowalski Ltd", "Family Kowalski", "Željka Đorđević", "Анна Ковальская", "Анна де Фриз",
+          "María José García", "Jürgen von Müller"]
+
+
+@pytest.mark.parametrize("name", PEOPLE)
+def test_a_heading_that_may_be_a_person_s_name_makes_no_row(name):
+    for body in (cards(name, "Tenor bell"), cards(name, name + " "), table("Name | Metal | Weight", f"{name} | bronze | 9 kg", f"{name} | iron | 8 kg")):
+        assert [r["name"] for r in read(body)] in ([], ["Tenor bell"])
+        assert [r["name"] for r in read(body, "Article", "headline")] in ([], ["Tenor bell"])
+
+
+@pytest.mark.parametrize("title", ["Senior welder", "Boat builder", "Staff nurse", "Delivery driver", "Shop assistant", "Team leader",
+                                   "Senior welder (m/f/d)", "Welder for night shifts", "Teacher of English", "Senior QA engineer", "Oak desk 120",
+                                   "Society of bell founders", "Village Hall", "Старший сварщик", "Soudeur de nuit"])
+def test_a_title_that_is_surely_no_name_is_read(title):
+    if title == "Teacher of English":   # a capital further on may start a name
+        assert read(cards(title, "Tenor bell")) == []
+    else:
+        assert [r["name"] for r in read(cards(title, "Tenor bell"))] == [title, "Tenor bell"]
+
+
+
+
+
+
+
+
+
+
+@pytest.mark.parametrize("title", ["Schweißer (m/w/d)", "Erfahrener Schweißer (w/m/d)", "Senior Welder (m/f/d)", "Soudeur Confirmé (H/F)",
+                                   "Konzert im Park", "Kurs für Anfänger"])
+def test_a_work_code_or_a_german_im_or_fur_tells_a_thing(title):
+    assert [r["name"] for r in read(cards(title, "Tenor bell"))] == [title, "Tenor bell"]
+
+
+@pytest.mark.parametrize("name", ["Remembering anna kowalski", "In loving memory of anna", "in memory of anna",
+                                  "widow anna kowalski", "Widow anna", "The late jan", "Frau für alle", "Zum Gedenken an anna", "Hommage à anna",
+                                  "En memoria de ana", "In ricordo di anna", "Ter nagedachtenis aan jan", "Pamięci anny", "U spomen na anu",
+                                  "Памяти анны", "Mrs anna kowalski", "In memory of Anna (m/f/d)"])
+def test_a_lead_in_for_a_person_never_makes_a_row(name):
+    for column in ("Name", "Title"):
+        assert read(table(f"{column} | Metal | Weight", f"{name} | bronze | 9 kg", f"{name} two | iron | 8 kg")) == []
+    assert read(cards(name, "Tenor bell")) == []
+
+
+@pytest.mark.parametrize("name", ["Anna mit Hund", "Anna bei Lipa"])
+def test_a_second_word_mit_or_bei_tells_no_thing(name):
+    assert read(cards(name, "Tenor bell")) == []
+
+
+@pytest.mark.parametrize("name", ["U sećanje na Anu", "Sećanje na Anu", "U sjećanje na Anu", "Sjećanje na Anu", "Posljednji pozdrav Ani",
+                                  "Poslednji pozdrav Ani", "У сећање на Ану", "Сећање на Ану", "У сјећање на Ану", "Сјећање на Ану",
+                                  "Посљедњи поздрав Ани", "Последњи поздрав Ани"])
+def test_a_serbian_lead_in_for_a_person_makes_no_row_in_any_column(name):
+    for column in ("Name", "Title", "Item"):
+        assert read(table(f"{column} | Metal | Weight", f"{name} | bronze | 9 kg", f"{name} two | iron | 8 kg")) == []
+    assert read(cards(name, "Tenor bell")) == []
+
+
+@pytest.mark.parametrize("name", ["Anna für alle", "Anna im Glück"])
+def test_known_limit_a_second_word_fur_or_im_lets_a_name_through(name):
+    assert read(table("Name | Metal | Weight", f"{name} | bronze | 9 kg", "Tenor bell | iron | 8 kg"))[0]["name"] == name
+
+
+@pytest.mark.parametrize("name", ["Anna de Vries (m/w/d)", "Anna Kowalski (h/f)"])
+def test_a_job_s_code_after_a_common_given_name_tells_no_job(name):
+    assert read(table("Name | Metal | Weight", f"{name} | bronze | 9 kg", "Tenor bell | iron | 8 kg")) == []
+
+
+@pytest.mark.parametrize("name", ["MS Excel course", "Tribute to Queen concert"])
+def test_known_loss_a_title_that_begins_as_a_lead_in_for_a_person(name):
+    assert read(cards(name, "Tenor bell")) == []

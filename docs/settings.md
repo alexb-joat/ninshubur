@@ -16,7 +16,7 @@ ninshubur settings log [--last N]
 
 ## Two classes of key
 
-A **learnable** key changes how suggestions are valued and costed and nothing else. The list below is the whole list: a
+A **learnable** key changes how suggestions are valued, costed, held and listed and nothing else. The list below is the whole list: a
 key is learnable only if it is in it.
 
 <!-- gen:settings-keys -->
@@ -51,7 +51,7 @@ key is learnable only if it is in it.
 
 Every other key of the configuration is a **guardrail** key. It changes what is fetched, stored, sent or admitted, so
 `settings` shows it (with `list --all`) and never sets it: the `llm` block (endpoints, models, caps, the person-data
-rule), `sinks`, `sources` (with each source's trust block), `scheduler`, `budgets.daily_bytes`,
+rule), `sinks`, `relevance`, `explorer`, `serve`, `sources` (with each source's trust block), `scheduler`, `budgets.daily_bytes`,
 `user_agent`, `timezone`, `api`, and any key you added that is not in the table above. The policy (`policy.yaml` and the
 shipped floor) is a separate file that `settings` never reads or writes; `ninshubur check` refuses a number in it that is
 outside its key's range, and says when a fraction was rounded down (USAGE.md, "Your own policy"). To change a guardrail
@@ -72,12 +72,15 @@ with exit code 3 and a line that says so, and `settings` refuses it the same way
 crawler by name and block it in robots.txt, so robots.txt is always read for the product token `Ninshubur`, whatever
 follows the slash.
 
-Two of the learnable keys do less than their group suggests, as of this build:
+Some of the learnable keys do less than their group suggests, as of this build:
 
 - `budgets.daily_human_minutes` is shown by `ninshubur budget` against the minutes you logged today. It does not change
   a suggestion's value or its rank.
 - `corroboration_value_usd` changes whether a suggestion resting on one Tier 2 or 3 source is held as needing
   corroboration, not what it is worth; the policy's own `corroboration.value_usd` is a ceiling it cannot raise.
+- `costs.travel_*` change nothing yet: no suggestion counts a trip in its cost.
+- A `base_value_usd` or `costs.minutes` key of a kind that nothing builds yet changes nothing. The kinds built today are
+  `conference_prospecting`, `cfp_submit`, `hiring_signal_outreach`, `service_request_lead` and `tool_outage`.
 
 ## What your decisions suggest: `propose`
 
@@ -107,7 +110,7 @@ The method is kept simple enough to check by hand:
   names the target and leaves it to you.
 - Decisions on a kind that has no key of its own (an older kind) are listed as not counted.
 
-`--json` prints the same report as one document (`method`, `decisions`, `uncovered`, and `keys`, each with status
+`--json` prints the same report as one document (`method`, `decisions`, `uncovered`, `problem`, and `keys`, each with status
 `proposal`, `steady`, `held`, `unclear`, `too_few` or `unreadable`). Exit status 1 means the decisions could not be read; no
 database yet is not an error. `ninshubur status --json` and the page carry the same proposals under
 `settings.proposals`; on the page each one has a **Preview** button that puts the number in the value box and asks the
@@ -157,8 +160,9 @@ line that cannot be parsed is skipped.
 `apply --yes` and `undo` take turns: each one holds the file `settings.lock` in the data home while it reads
 `settings.yaml` and the log, numbers its line and writes, and removes it when it ends. So two of them started at the same
 moment never get the same id, and neither overwrites the other's change. A second one that finds the file refuses with
-exit status 2 and writes nothing; run it again when the first has finished. If no other `settings apply` or `undo` is
-running (a command was killed and left the file behind), the refusal names the file: delete it and run the command again.
+exit status 2 and writes nothing; run it again when the first has finished. A file left behind by a killed
+command is taken over once its process is gone or it is 10 minutes old. If the refusal stays and no other `settings apply`
+or `undo` is running, delete the file it names and run the command again.
 `list`, `preview`, `log` and `apply` without `--yes` only read, and don't need the file.
 
 ## A hand-edited `settings.yaml`
@@ -166,5 +170,10 @@ running (a command was killed and left the file behind), the refusal names the f
 The file is read with the same checks as `apply`: an entry for a guardrail key, an unknown key or a value out of bounds is
 ignored with a warning and never applied (each command that loads the configuration prints it on standard error;
 `settings list` prints it once, under the list, on standard output instead); the entries that pass are used.
-`apply` and `undo` refuse to rewrite a `settings.yaml` that holds such an entry, or that is not valid YAML, until you
-have removed it, so they never drop something you wrote by accident.
+`apply` and `undo` refuse to rewrite a `settings.yaml` that holds such an entry until you have removed it, so they never
+drop something you wrote by accident.
+
+A file that can't be read at all (saved in another character set than UTF-8, broken YAML, a list, no right to read it) is
+refused by every command that loads the configuration, with exit status 3 and one line that names the file and the way
+out. Left out, a value you set to 0 would be the default again. `ninshubur health` still answers and names the file, and a
+daemon that is running keeps the settings it started with.

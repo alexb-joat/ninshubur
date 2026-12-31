@@ -3,8 +3,8 @@
 """Redaction: contact details are taken out of text before it leaves the store for a model or a sheet.
 
 Replaced, each by a fixed placeholder: e-mail addresses (also the spelt-out "name at host dot com"),
-links, @handles and phone numbers. The placeholders match none of the patterns, so redacting twice
-changes nothing.
+links (a LinkedIn profile address also without "https://" or "www."), @handles and phone numbers. The
+placeholders match none of the patterns, so redacting twice changes nothing.
 
 Not replaced: names of people in running text. No pattern finds them reliably, so this module does not
 claim to; rows marked as person data never reach it (the callers read ``person_data=0`` rows only).
@@ -24,7 +24,10 @@ _EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]++(?:\.[A-Za-z0-9-]++)+
 _AT = r"(?:\s*[\[({]\s*at\s*[\])}]\s*|\s+at\s+)"
 _DOT = r"(?:\s*[\[({]\s*dot\s*[\])}]\s*|\s+dot\s+)"
 _EMAIL_SPELT = re.compile(rf"\b[A-Za-z0-9._%+-]{{1,64}}{_AT}[A-Za-z0-9-]++(?:{_DOT}[A-Za-z0-9-]++)+", re.IGNORECASE)
-_LINK = re.compile(r"(?:\b[a-z][a-z0-9+.-]{1,15}://|\bwww\.)[^\s<>\"'\])]+", re.IGNORECASE)
+# A personal LinkedIn address is often written with no "https://" or "www.": it is a link too. The short prefix
+# takes "m." and country hosts ("uk."). Company, job and school pages are not under /in/ or /pub/ and stay.
+_BARE_PROFILE = r"(?<![A-Za-z0-9])(?<![A-Za-z0-9]-)(?:[a-z]{1,3}\.)?linkedin\.com/(?:in|pub)/(?=[\w%])"
+_LINK = re.compile(rf"(?:\b[a-z][a-z0-9+.-]{{1,15}}://|\bwww\.|{_BARE_PROFILE})[^\s<>\"'\])]+", re.IGNORECASE)
 _HANDLE = re.compile(r"(?<![\w@/.\]])@[A-Za-z0-9_][A-Za-z0-9_.-]{1,38}")
 _PHONE = re.compile(r"(?<![\w.,$€£+-])(?:\+\s?)?\(?\d[\d\s().-]{6,22}\d(?![\w%])")
 _GROUPS = re.compile(r"\d+")
