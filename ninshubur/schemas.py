@@ -12,7 +12,7 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -500,10 +500,16 @@ _MONTHS = {m.lower(): i for i, m in enumerate(
 _WEEK_ONLY = re.compile(r"\d{4}-?W\d\d(?!-?\d)", re.ASCII)
 
 
+_END_OF_DAY = re.compile(r"^(\d{4}-?(?:\d\d-?\d\d|W\d\d-?\d)[Tt ])24((?::?00){0,2}(?:[.,]0+)?(?:Z|[+-][\d:.]+)?)$")
+
+
 def _iso_or_mail(s: str) -> datetime | None:
-    """ISO 8601 or RFC 2822 text as a datetime, without a zone when the text names none."""
+    """ISO 8601 or RFC 2822 text as a datetime, without a zone when the text names none. 24:00 is the next day's midnight, as
+    Python itself reads it since 3.14."""
+    late = _END_OF_DAY.match(s)
     try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00"))
+        d = datetime.fromisoformat((f"{late[1]}00{late[2]}" if late else s).replace("Z", "+00:00"))
+        return d + timedelta(days=1) if late else d
     except (ValueError, OverflowError):
         pass
     try:

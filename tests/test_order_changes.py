@@ -19,7 +19,7 @@ from ninshubur.explorer.reach.orders import Running
 from ninshubur.ingest import Ingestor
 from ninshubur.logs import JsonlLog
 from ninshubur.orderchanges import changes, lines
-from tests.conftest import NOW
+from tests.conftest import NOW, needs_linux
 from tests.test_erase import env  # noqa: F401 (a fixture: invented postings, signals and a suggestion)
 from tests.test_explorer_ladder import HTML, Env, InProcess, site
 
@@ -108,6 +108,7 @@ def rig(home, policy):
     r.conn.close()
 
 
+@needs_linux
 def test_a_changed_value_is_told_as_was_and_now_with_link_and_dates(rig):
     rig.pages["/fees"] = copy({**FIRST, "size": "45 EUR"}, OTHER)
     rig.read()
@@ -117,12 +118,14 @@ def test_a_changed_value_is_told_as_was_and_now_with_link_and_dates(rig):
     assert "Boat permit" not in out and "closes" not in out and "not found" not in out and "could not read" not in out
 
 
+@needs_linux
 def test_a_moved_sidebar_counter_or_page_date_is_no_change(rig):
     rig.pages["/fees"] = copy(FIRST, OTHER, side="Read by 512 people, 3 March")
     rig.read()
     assert rig.report() == "order fees: no change"
 
 
+@needs_linux
 def test_a_value_that_vanished_is_not_found_any_more(rig):
     rig.pages["/fees"] = copy({k: v for k, v in FIRST.items() if k != "version"}, OTHER)
     rig.read()
@@ -130,6 +133,7 @@ def test_a_value_that_vanished_is_not_found_any_more(rig):
     assert "closes: not found any more (was 1 March" in out and "could not read" not in out
 
 
+@needs_linux
 def test_a_record_that_vanished_from_a_page_that_still_gives_others_is_not_found_any_more(rig):
     rig.pages["/fees"] = copy(OTHER)
     rig.read()
@@ -137,6 +141,7 @@ def test_a_record_that_vanished_from_a_page_that_still_gives_others_is_not_found
     assert "Fishing permit" in out and "not found any more" in out and "could not read" not in out
 
 
+@needs_linux
 @pytest.mark.parametrize("page", [(401, "no"), (403, "no"), (503, "down"),
                                   {"body": "<html><title>Just a moment...</title><body>Checking your browser</body></html>",
                                    "headers": HTML},
@@ -151,12 +156,14 @@ def test_a_refused_failed_or_empty_read_is_could_not_read_and_never_a_change(rig
     assert "not found any more" not in out and "was " not in out and "no change" not in out
 
 
+@needs_linux
 def test_a_read_that_main_has_not_taken_in_yet_says_nothing(rig):
     rig.pages["/fees"] = copy({**FIRST, "size": "45 EUR"}, OTHER)
     rig.read(ingest=False)
     assert rig.report() == "order fees: no change"
 
 
+@needs_linux
 def test_two_rows_of_one_page_under_one_name_are_never_told_as_a_change(home, policy):
     r = Rig(home, policy, {"/fees": copy({**FIRST, "size": "20 EUR"}, FIRST)})
     for _ in range(3):
@@ -169,6 +176,7 @@ def test_two_rows_of_one_page_under_one_name_are_never_told_as_a_change(home, po
     r.conn.close()
 
 
+@needs_linux
 def test_another_page_that_words_it_otherwise_is_not_told_as_a_change(rig):
     rig.pages["/other"] = copy({**FIRST, "size": "40 EUR with tax"})
     rig.read("https://shelf.example/other")
@@ -176,6 +184,7 @@ def test_another_page_that_words_it_otherwise_is_not_told_as_a_change(rig):
     assert "was " not in out and "not compared" in out and "https://shelf.example/other" in out
 
 
+@needs_linux
 def test_a_long_value_is_shown_around_the_place_that_differs(home, policy):
     long = "You can apply online. " * 5 + "It costs {} to renew. " + "Keep the receipt. " * 3
     r = Rig(home, policy, {"/fees": copy({**FIRST, "size": long.format("40 EUR")})})
@@ -187,6 +196,7 @@ def test_a_long_value_is_shown_around_the_place_that_differs(home, policy):
     r.conn.close()
 
 
+@needs_linux
 def test_a_second_read_that_answered_304_says_nothing(rig):
     """How ``much.look_again`` records an unchanged page (branch fix/look-again-1225f): a good read after the last one that gave."""
     with rig.env.fr.conn:
@@ -198,6 +208,7 @@ def test_a_second_read_that_answered_304_says_nothing(rig):
     assert rig.report() == "order fees: no change"
 
 
+@needs_linux
 @pytest.mark.parametrize("before, after, told", [
     ("2027-06-10T00:00:00+02:00", "2027-06-12T00:00:00+02:00", "was 2027-06-10, now 2027-06-12"),
     ("2027-06-10T00:30:00+02:00", "2027-06-10T00:30:00-05:00", "was 2027-06-10 00:30 +02:00, now 2027-06-10 00:30 -05:00"),
@@ -213,6 +224,7 @@ def test_a_time_is_told_in_the_zone_the_page_wrote_it_in(home, policy, before, a
     r.conn.close()
 
 
+@needs_linux
 def test_a_time_written_in_another_zone_is_no_change_and_the_next_one_tells_the_latest_way(home, policy):
     r = Rig(home, policy, {"/fees": copy({**FIRST, "version": "2027-06-10T00:00:00+02:00"})},
             ORDER.replace("closes: {type: str}", "closes: {type: datetime}"))
@@ -233,6 +245,7 @@ def test_an_order_without_a_record_says_so_and_not_no_change(home, policy):
     r.conn.close()
 
 
+@needs_linux
 def test_a_row_the_orders_words_leave_out_is_counted_and_not_told(rig):
     rig.pages["/fees"] = copy({**FIRST, "size": "45 EUR"}, OTHER)
     rig.read()
@@ -241,6 +254,7 @@ def test_a_row_the_orders_words_leave_out_is_counted_and_not_told(rig):
     assert "45 EUR" not in out and "1 left out by the order's words" in out
 
 
+@needs_linux
 def test_forgetting_a_record_removes_its_old_values_too(rig):
     """SAFETY: what ``forget`` deletes goes with its history."""
     rig.pages["/fees"] = copy({**FIRST, "size": "45 EUR"}, OTHER)
@@ -253,6 +267,7 @@ def test_forgetting_a_record_removes_its_old_values_too(rig):
     assert "40 EUR" not in "\n".join(str(tuple(r)) for r in rig.conn.execute("SELECT * FROM items")) and "40 EUR" not in rig.report()
 
 
+@needs_linux
 def test_the_command_prints_the_report_and_json(rig, capsys):
     rig.pages["/fees"] = copy({**FIRST, "size": "45 EUR"}, OTHER)
     rig.read()

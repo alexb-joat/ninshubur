@@ -244,6 +244,7 @@ def test_a_folder_that_can_t_be_written_to_is_a_fault_only_where_a_daemon_works_
     env = daemon_env(home)
     free(monkeypatch, 0)
     monkeypatch.setattr(health.os, "access", lambda path, mode: False)
+    monkeypatch.setattr("ninshubur.live.supported", lambda: True)  # Windows has no such socket
     monkeypatch.setattr("ninshubur.live._answers", lambda path: daemon)
     h = health.check(home, env.clock.now())
     assert [r.code for r in h.why] == (["cannot_store"] if daemon else [])

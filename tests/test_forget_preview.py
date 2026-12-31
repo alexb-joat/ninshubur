@@ -5,7 +5,10 @@ import json
 
 from ninshubur.__main__ import main
 from ninshubur.db import rows
+from tests.conftest import needs_linux
 from tests.test_order_list_and_page import LIST, order, read, thing  # noqa: F401
+
+pytestmark = needs_linux  # it drives the explorer or reads its hand-off files
 
 
 def _titles(home):

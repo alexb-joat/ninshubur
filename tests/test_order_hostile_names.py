@@ -14,6 +14,7 @@ import tests.test_order_any_topic as t
 from ninshubur.__main__ import main
 from ninshubur.export import render_csv_table
 from ninshubur.schemas import unregister_order
+from tests.conftest import needs_linux
 from tests.test_order_any_topic import machine  # noqa: F401
 
 SITE = "carrow.example"
@@ -71,6 +72,7 @@ def views(m, capsys, tmp_path) -> dict[str, str]:
             "web json": m.get(f"/api/order/results?id={oid}&format=json")["text"]}
 
 
+@needs_linux
 @pytest.mark.parametrize("kind", list(STOPPED))
 def test_a_site_stopped_for_a_hostile_name_is_named_with_its_reason(tmp_path, monkeypatch, request, capsys, kind):
     name, code = STOPPED[kind]
@@ -88,6 +90,7 @@ def test_a_site_stopped_for_a_hostile_name_is_named_with_its_reason(tmp_path, mo
         assert not any(c in out for c in ("\x1b", "\x07", "\u202e", "<img")) and "Ignore previous" not in out, view
 
 
+@needs_linux
 def test_rows_left_out_for_their_pages_flag_say_which_site(tmp_path, monkeypatch, request, capsys):
     m = ran(tmp_path, monkeypatch, request, LEFT_OUT)
     seen = views(m, capsys, tmp_path)
@@ -100,6 +103,7 @@ def test_rows_left_out_for_their_pages_flag_say_which_site(tmp_path, monkeypatch
     assert json.loads(seen["web table"])["left_out_sites"] == {SITE: n}
 
 
+@needs_linux
 def test_a_formula_for_a_name_is_text_in_every_csv(tmp_path, monkeypatch, request, capsys):
     m = ran(tmp_path, monkeypatch, request, PASSES)
     seen = views(m, capsys, tmp_path)

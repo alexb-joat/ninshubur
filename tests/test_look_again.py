@@ -20,7 +20,7 @@ from ninshubur.explorer.cycle import run_cycle
 from ninshubur.explorer.handoff import Inbox, Writer, check_line
 from ninshubur.explorer.reach import orders as reach_orders
 from ninshubur.explorer.sandbox import SandboxError
-from tests.conftest import NOW
+from tests.conftest import NOW, needs_linux
 from tests.test_explorer_cycle_orders import Asked
 from tests.test_explorer_ladder import HTML, Env
 from tests.test_order_run import ORDER, write_order
@@ -117,6 +117,7 @@ def shop(home, policy):
 
 
 # -- when ------------------------------------------------------------------------------------------------------------
+@needs_linux
 def test_a_page_is_due_on_day_7_and_not_on_day_6(shop):
     s = shop({"/list": shelf_page({"north": "Harbour Office"})})
     s.offer("/list")
@@ -131,6 +132,7 @@ def test_a_page_is_due_on_day_7_and_not_on_day_6(shop):
     assert s.run(6 * DAY) == [] and s.run(DAY) == ["/list"]            # and again a week after the second read
 
 
+@needs_linux
 def test_a_page_that_gave_no_record_is_not_read_again(shop):
     s = shop({"/list": shelf_page({"north": None}), "/about": shelf_page({})})
     s.offer("/list", "/about")
@@ -138,6 +140,7 @@ def test_a_page_that_gave_no_record_is_not_read_again(shop):
     assert s.run(30 * DAY) == ["/list"] and s.run() == []
 
 
+@needs_linux
 @pytest.mark.parametrize("state", ["paused", "done", "draft"])
 def test_an_order_that_is_not_running_reads_nothing_again(shop, home, state):
     s = shop({"/list": shelf_page({"north": None})})
@@ -147,6 +150,7 @@ def test_an_order_that_is_not_running_reads_nothing_again(shop, home, state):
     assert s.run(30 * DAY) == []
 
 
+@needs_linux
 def test_an_order_whose_stop_rule_is_met_reads_nothing_again(shop, home):
     s = shop({"/list": shelf_page({"north": None})})
     s.offer("/list")
@@ -157,6 +161,7 @@ def test_an_order_whose_stop_rule_is_met_reads_nothing_again(shop, home):
     assert s.run(8 * DAY) == []
 
 
+@needs_linux
 def test_the_stop_file_and_a_stopped_site_hold_a_page_that_is_due(shop):
     s = shop({"/list": shelf_page({"north": None})})
     s.offer("/list")
@@ -168,6 +173,7 @@ def test_the_stop_file_and_a_stopped_site_hold_a_page_that_is_due(shop):
     assert s.run() == []
 
 
+@needs_linux
 def test_robots_txt_is_asked_again_and_applies_to_a_second_read(shop):
     s = shop({"/list": shelf_page({"north": None}), "/robots.txt": 404})
     s.offer("/list")
@@ -185,6 +191,7 @@ def priced(**over) -> orders.Order:
     return make(**{"fields": fields, "how": how, **over})
 
 
+@needs_linux
 @pytest.mark.parametrize("order", [priced(), priced(oid="tides", fields={"name": {"type": "str"}, "price": {"type": "int"}})],
                          ids=["price required", "nothing required"])
 def test_a_new_price_gives_one_row_with_the_new_price(shop, home, order):
@@ -203,6 +210,7 @@ def test_a_new_price_gives_one_row_with_the_new_price(shop, home, order):
     assert [t["result"] for t in order_trace(home, "tides", s.e.clock.now())["steps"]] == ["2 records"]
 
 
+@needs_linux
 def test_two_things_of_one_name_are_never_merged_into_the_wrong_one(shop):
     s = shop({}, priced())
     s.pages["/list"] = shelf_page({"cup": "3"}).replace("</body>", shelf_page({"cup": "9"}).split("<head>")[1].split("</head>")[0] + "</body>")
@@ -214,6 +222,7 @@ def test_two_things_of_one_name_are_never_merged_into_the_wrong_one(shop):
     assert sorted(r["price"] for r in s.rows()) == [3, 4, 9]   # which cup changed can't be told: nothing is overwritten
 
 
+@needs_linux
 def test_a_record_the_page_no_longer_has_stays(shop):
     s = shop({"/list": shelf_page({"north": "A", "south": "A"})})
     s.offer("/list")
@@ -236,6 +245,7 @@ def test_one_thing_is_what_is_said_and_not_how_it_is_spelled(was, now, same):
 
 
 # -- a reading that brings nothing -----------------------------------------------------------------------------------
+@needs_linux
 @pytest.mark.parametrize("now_says", [404, 410, 403, shelf_page({}), ""], ids=["404", "410", "403", "no records", "empty"])
 def test_a_failed_or_empty_reading_wipes_nothing_and_three_end_the_re_reading(shop, now_says):
     s = shop({"/list": shelf_page({"north": "A"})})
@@ -249,6 +259,7 @@ def test_a_failed_or_empty_reading_wipes_nothing_and_three_end_the_re_reading(sh
     assert s.run(7 * DAY) == [] and s.run(70 * DAY) == []
 
 
+@needs_linux
 @pytest.mark.parametrize("says", [500, 503, 429, "slow"])
 def test_a_site_that_is_down_is_asked_less_often_and_read_again_when_it_is_back(shop, says):
     s = shop({"/list": shelf_page({"north": "A"})}, make("1d"))
@@ -263,6 +274,7 @@ def test_a_site_that_is_down_is_asked_less_often_and_read_again_when_it_is_back(
     assert s.items()["north"]["publisher"] == "B" and s.row("/list")["outcome"] == "ok"
 
 
+@needs_linux
 def test_a_failed_read_waits_for_a_later_day_also_with_an_hourly_look_again(shop):
     s = shop({"/list": shelf_page({"north": "A"})}, make("1h"))
     s.offer("/list")
@@ -271,6 +283,7 @@ def test_a_failed_read_waits_for_a_later_day_also_with_an_hourly_look_again(shop
     assert s.run() == ["/list"] and [s.run() for _ in range(3)] == [[], [], []]
 
 
+@needs_linux
 def test_a_reading_with_records_starts_the_count_of_misses_again(shop):
     s = shop({"/list": shelf_page({"north": "A"})})
     s.offer("/list")
@@ -281,6 +294,7 @@ def test_a_reading_with_records_starts_the_count_of_misses_again(shop):
     assert s.run(7 * DAY) == []
 
 
+@needs_linux
 def test_a_page_sent_to_the_front_page_is_a_miss_and_ends_after_three(shop):
     s = shop({"/d/oar": shelf_page({"oar": "A"}), "/": shelf_page({"welcome": "Z"})})
     s.offer("/d/oar")
@@ -293,6 +307,7 @@ def test_a_page_sent_to_the_front_page_is_a_miss_and_ends_after_three(shop):
     assert s.run(7 * DAY) == []
 
 
+@needs_linux
 def test_failed_reads_keep_to_the_sites_pages_a_day(shop):
     pages = {f"/{a}{b}": shelf_page({f"n{a}{b}": "A"}) for a in "abcde" for b in "uvwxyz"}
     s = shop(pages, make("1h", ppd=200))
@@ -307,6 +322,7 @@ def test_failed_reads_keep_to_the_sites_pages_a_day(shop):
     assert max(per_day.values()) <= s.e.fr.limits.pages_per_site_day, per_day
 
 
+@needs_linux
 def test_a_bug_on_a_second_read_waits_for_the_next_time_and_not_for_the_next_hour(shop):
     s = shop({"/list": shelf_page({"north": "A"})})
     s.offer("/list")
@@ -323,6 +339,7 @@ def test_a_bug_on_a_second_read_waits_for_the_next_time_and_not_for_the_next_hou
 
 
 # -- unchanged pages -------------------------------------------------------------------------------------------------
+@needs_linux
 def test_an_unchanged_page_is_asked_for_conditionally_and_only_the_date_of_the_read_moves(shop):
     s = shop({"/list": shelf_page({"north": "A"})})
     s.offer("/list")
@@ -336,6 +353,7 @@ def test_an_unchanged_page_is_asked_for_conditionally_and_only_the_date_of_the_r
     assert s.asked == [("/list", True)]
 
 
+@needs_linux
 def test_an_edited_order_reads_an_unchanged_page_in_full(shop, home):
     s = shop({"/list": shelf_page({"north": "A"})})
     s.offer("/list")
@@ -347,6 +365,7 @@ def test_an_edited_order_reads_an_unchanged_page_in_full(shop, home):
     assert s.asked == [("/list", False)] and [x.code for x in s.rep.lines] == ["ok"]
 
 
+@needs_linux
 def test_a_change_that_was_fetched_but_never_handed_off_is_not_lost_to_a_304(shop):
     s = shop({"/list": shelf_page({"north": "A"})})
     s.offer("/list")
@@ -364,6 +383,7 @@ def test_a_change_that_was_fetched_but_never_handed_off_is_not_lost_to_a_304(sho
 
 
 # -- the limits ------------------------------------------------------------------------------------------------------
+@needs_linux
 def test_new_pages_come_before_second_reads(shop):
     s = shop({p: shelf_page({p[-1]: "A"}) for p in ("/old/a", "/new/x", "/new/y")})
     s.offer("/old/a")
@@ -373,6 +393,7 @@ def test_new_pages_come_before_second_reads(shop):
     assert [s.run() for _ in range(4)] == [["/new/x"], ["/new/y"], ["/old/a"], []]
 
 
+@needs_linux
 def test_second_reads_are_pages_of_the_order_s_day(shop):
     s = shop({f"/p/{i}": shelf_page({f"n{i}": "A"}) for i in "abc"}, make(ppd=2))
     s.offer("/p/a", "/p/b")
@@ -382,6 +403,7 @@ def test_second_reads_are_pages_of_the_order_s_day(shop):
     assert [s.run() for _ in range(3)] == [["/p/c"], ["/p/a"], []]
 
 
+@needs_linux
 def test_a_page_read_several_times_in_a_day_counts_each_time(shop, home):
     s = shop({"/list": shelf_page({"north": "A"})}, make("1h", ppd=3))
     s.offer("/list")
@@ -393,6 +415,7 @@ def test_a_page_read_several_times_in_a_day_counts_each_time(shop, home):
     assert s.run() == ["/list"]
 
 
+@needs_linux
 def test_second_reads_keep_the_site_s_pages_a_day_and_never_admit_it(shop):
     s = shop({f"/p/{i}": shelf_page({f"n{i}": "A"}) for i in "abcdefg"}, make("1h", ppd=40), trial_clean_fetches=8,
              trial_pages_per_day=5)
@@ -405,6 +428,7 @@ def test_second_reads_keep_the_site_s_pages_a_day_and_never_admit_it(shop):
     assert s.e.stage("shelf.example") == "trial"                     # 7 pages first read, far more reads: no promotion
 
 
+@needs_linux
 def test_second_reads_with_nothing_new_do_not_stop_the_site(shop):
     s = shop({"/list": shelf_page({"north": "A"})}, no_yield_pages=3)
     s.offer("/list")
@@ -416,6 +440,7 @@ def test_second_reads_with_nothing_new_do_not_stop_the_site(shop):
 
 
 # -- from before the upgrade -----------------------------------------------------------------------------------------
+@needs_linux
 def test_an_old_database_opens_unchanged_and_its_pages_become_due(home, shop, monkeypatch):
     monkeypatch.setattr("time.time", lambda: NOW)
     conn = store.connect(home)
@@ -435,6 +460,7 @@ def test_an_old_database_opens_unchanged_and_its_pages_become_due(home, shop, mo
     assert s.run(7 * DAY) == ["/list"] and s.asked == [("/list", False)] and s.run() == []
 
 
+@needs_linux
 def test_new_pages_do_not_starve_the_pages_long_unread(shop):
     old = [f"/old-{c}" for c in "abcde"]
     new = [f"/new-{c}" for c in "abcdefghijkl"]
@@ -449,6 +475,7 @@ def test_new_pages_do_not_starve_the_pages_long_unread(shop):
     assert asked == ["old", "new", "new", "new"] * 3          # a quarter of the order's pages, and no more
 
 
+@needs_linux
 def test_three_pages_a_day_still_give_one_to_a_page_long_unread(shop):
     old = [f"/old-{c}" for c in "abc"]
     new = [f"/new-{c}" for c in "abcdefghijkl"]
@@ -486,6 +513,7 @@ def test_an_upgrade_spreads_the_old_pages_over_a_week(home, shop, monkeypatch):
 
 
 # -- sent to another page ---------------------------------------------------------------------------------------------
+@needs_linux
 def test_a_page_now_sent_to_a_listing_is_a_miss_and_ends_after_three(shop):
     s = shop({"/d/oar": shelf_page({"oar": "A"}), "/list": shelf_page({"welcome": "Z"})})
     s.offer("/d/oar")
@@ -498,6 +526,7 @@ def test_a_page_now_sent_to_a_listing_is_a_miss_and_ends_after_three(shop):
     assert s.run(7 * DAY) == []
 
 
+@needs_linux
 def test_a_page_that_was_redirected_when_it_gave_its_records_is_still_read(shop):
     s = shop({"/d/oar": "->/d/oar-long", "/d/oar-long": shelf_page({"oar": "A"})})
     s.offer("/d/oar")

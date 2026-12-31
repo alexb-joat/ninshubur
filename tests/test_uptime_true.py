@@ -11,7 +11,7 @@ from ninshubur.__main__ import main
 from ninshubur.explorer import cycle, store
 from ninshubur.explorer.frontier import Frontier
 from ninshubur.policy import Policy
-from tests.conftest import NOW, write_config, write_profiles
+from tests.conftest import NOW, needs_linux, write_config, write_profiles
 
 H, D = 3600.0, 86400.0
 MID = NOW - NOW % D  # 00:00 UTC
@@ -59,6 +59,7 @@ def explorer_beats(home):
 
 
 # -- finding 1: nothing it may read is not a fault -------------------------------------------------------------------------------
+@needs_linux
 def test_an_explorer_that_read_its_sites_page_for_the_day_lost_nothing_and_is_ok(home, clock):
     offer(home, clock[0], *(f"https://alder.example/{p}" for p in "abc"))
     read_page(home, clock[0], "https://alder.example/a")   # a new site: one page a day
@@ -69,6 +70,7 @@ def test_an_explorer_that_read_its_sites_page_for_the_day_lost_nothing_and_is_ok
     assert health.check(home, clock[0]).state == "ok"
 
 
+@needs_linux
 def test_an_explorer_whose_only_order_is_paused_is_ok(home, clock):
     offer(home, clock[0], "https://birch.example/a", order_id="paused-one")   # no running order has this id
     runs(clock, range(1, 13))
@@ -77,6 +79,7 @@ def test_an_explorer_whose_only_order_is_paused_is_ok(home, clock):
     assert health.check(home, clock[0]).state == "ok"
 
 
+@needs_linux
 def test_an_explorer_that_may_read_and_does_not_is_lost_and_degraded(home, clock, monkeypatch):
     offer(home, clock[0], "https://alder.example/a")
 
@@ -97,6 +100,7 @@ def test_a_url_offered_a_minute_ago_has_not_waited_for_days(home, clock):
     assert why.code == "explorer_idle" and why.since == clock[0] and "4 awake hours while 1 URL waits" in why.text
 
 
+@needs_linux
 def test_a_new_day_opens_the_sites_again_and_the_wait_counts_from_the_last_run_that_had_nothing(home, clock):
     offer(home, clock[0], "https://alder.example/a", "https://alder.example/b")
     read_page(home, clock[0], "https://alder.example/a")
@@ -261,6 +265,7 @@ def test_the_page_says_on_in_the_middle_of_a_long_crawl(home, monkeypatch):
 
 
 # -- the machine's start, in the explorer's beats too; findings 10 and 11 ----------------------------------------------------------
+@needs_linux
 def test_an_explorer_run_records_when_the_machine_started_also_where_proc_is_hidden(home, clock, monkeypatch, tmp_path):
     """The explorer's unit has ``ProcSubset=pid``: there is no /proc/uptime in it."""
     monkeypatch.setattr(heartbeat, "UPTIME_FILE", str(tmp_path / "hidden"))
@@ -413,6 +418,7 @@ def all_time_out(monkeypatch, cause="ConnectTimeout"):
     monkeypatch.setattr(ExplorerGate, "probe_soft404", silent)
 
 
+@needs_linux
 @pytest.mark.parametrize("cause", ["ConnectTimeout", "timeout"])
 def test_sixty_hours_of_requests_nobody_answers_are_lost_and_degraded(home, clock, monkeypatch, cause):
     all_time_out(monkeypatch, cause)
@@ -430,6 +436,7 @@ def test_sixty_hours_of_requests_nobody_answers_are_lost_and_degraded(home, cloc
         assert {states[h] for h in range(48, 60)} == {"degraded"}
 
 
+@needs_linux
 def test_one_site_that_answers_makes_the_run_work_and_the_rest_of_the_day_is_idle(home, clock, monkeypatch):
     from ninshubur.explorer.gate import ExplorerGate
 
@@ -474,6 +481,7 @@ def states_of(home, clock, hours):
     return out
 
 
+@needs_linux
 def test_one_dead_site_offered_during_the_day_does_not_break_25_healthy_ones(home, clock, web):
     web.add("dead")
     offer(home, clock[0], *(f"https://s{i}.example/{p}" for i in range(25) for p in "abcd"))
@@ -485,6 +493,7 @@ def test_one_dead_site_offered_during_the_day_does_not_break_25_healthy_ones(hom
     assert st.lost == 1 and st.worked >= 2                 # the run that asked the dead site and nothing else
 
 
+@needs_linux
 def test_a_dead_site_left_after_eight_finished_ones_is_not_a_standstill_once_it_is_stopped(home, clock, web):
     web.add("dead")
     offer(home, clock[0], *(f"https://s{i}.example/a" for i in range(8)), "https://dead.example/a")
@@ -496,6 +505,7 @@ def test_a_dead_site_left_after_eight_finished_ones_is_not_a_standstill_once_it_
     assert set(states[17:]) == {"ok"}
 
 
+@needs_linux
 def test_every_site_silent_after_good_days_is_a_standstill_also_once_they_are_stopped(home, clock, web):
     offer(home, clock[0], *(f"https://s{i}.example/{p}" for i in range(25) for p in "abcdefgh"))
     assert set(states_of(home, clock, range(24))) == {"ok"}
@@ -506,6 +516,7 @@ def test_every_site_silent_after_good_days_is_a_standstill_also_once_they_are_st
     assert (st.worked, st.lost, st.share) == (0, 96, 0.0)
 
 
+@needs_linux
 @pytest.mark.parametrize("answered_before", [False, True])
 def test_the_only_site_of_an_install_silent_is_a_standstill(home, clock, web, answered_before):
     offer(home, clock[0], *(f"https://only.example/{p}" for p in "abcdefgh"))
@@ -519,6 +530,7 @@ def test_the_only_site_of_an_install_silent_is_a_standstill(home, clock, web, an
     assert (st.worked, st.share) == (0, 0.0) and st.lost >= 71
 
 
+@needs_linux
 def test_an_order_paused_after_a_failed_run_has_nothing_due(home, clock):
     offer(home, clock[0], "https://birch.example/a", order_id="paused-one")
     heartbeat.explorer_beat(home, now=clock[0], due=True, worked=False, why="no_answer", began=clock[0])
@@ -535,6 +547,7 @@ def test_a_run_works_when_a_server_answered_it(answers, result):
     assert run_result([cycle.Line("https://a.example/", code, status, error_step=step) for status, code, step in answers]) == result
 
 
+@needs_linux
 @pytest.mark.parametrize("text", [b"id: [larks\n", b"\xff\xfe broken"])
 def test_a_damaged_order_file_with_urls_queued_is_lost_and_degraded(home, clock, text):
     offer(home, clock[0], "https://birch.example/a", "https://birch.example/b", order_id="larks")

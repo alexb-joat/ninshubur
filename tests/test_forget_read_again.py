@@ -12,7 +12,7 @@ from ninshubur.__main__ import main
 from ninshubur.erase import Forgotten
 from ninshubur.explorer import handoff
 from ninshubur.forget_orders import REMOVED, Person
-from tests.conftest import NOW
+from tests.conftest import NOW, needs_linux
 from tests.test_explorer_handoff_kept import full_disk, once, open_shop, titles
 from tests.test_explorer_paused_midrun import to
 from tests.test_look_again import DAY, make
@@ -48,6 +48,7 @@ def check(s) -> None:
     s.main.close()
 
 
+@needs_linux
 def test_the_name_stays_out_when_an_owed_page_is_read_again(home, monkeypatch):
     s = open_shop(home, {"/list": PAGE}, once())
     s.offer("/list")
@@ -61,6 +62,7 @@ def test_the_name_stays_out_when_an_owed_page_is_read_again(home, monkeypatch):
     check(s)
 
 
+@needs_linux
 def test_the_name_stays_out_when_a_page_is_read_again_after_a_pause(home):
     s = open_shop(home, {"/list": PAGE}, once(state="draft"))
     to(s, "running", s.e.clock.now())
@@ -73,6 +75,7 @@ def test_the_name_stays_out_when_a_page_is_read_again_after_a_pause(home):
     check(s)
 
 
+@needs_linux
 @pytest.mark.parametrize("changed", [False, True])
 def test_the_name_stays_out_when_look_again_reads_the_page(home, changed):
     s = open_shop(home, {"/list": PAGE}, make("7d"))
@@ -86,6 +89,7 @@ def test_the_name_stays_out_when_look_again_reads_the_page(home, changed):
     check(s)
 
 
+@needs_linux
 def test_a_record_that_is_the_person_stays_out(home, monkeypatch):
     """The control: a whole field that is the name was refused before as well."""
     s = open_shop(home, {"/list": shelf_page({"Jane Roe": "A", "North pier": "A"})}, once())
@@ -150,6 +154,7 @@ def test_a_page_read_again_loses_what_forget_takes_out(home):
     s.main.close()
 
 
+@needs_linux
 def test_the_rows_after_a_page_is_read_again_are_as_forget_left_them(home):
     """The command and the reading, on the same names."""
     page = shelf_page({f"Recital by {n}": "A" for n in NAMES})

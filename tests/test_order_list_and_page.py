@@ -14,8 +14,10 @@ from ninshubur.logs import JsonlLog
 from ninshubur.ordersheet import rows_of
 from ninshubur.results import order_table, order_words
 from ninshubur.webstate import order_table_for
-from tests.conftest import NOW, write_config
+from tests.conftest import NOW, needs_linux, write_config
 from tests.test_ordertry import ORDER
+
+pytestmark = needs_linux  # it drives the explorer or reads its hand-off files
 
 SITE = "https://shelf.example"
 LIST, OAK = f"{SITE}/benches", f"{SITE}/benches/oak"

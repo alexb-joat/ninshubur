@@ -167,3 +167,11 @@ def test_an_int_field_holding_json_infinity_is_a_violation_not_a_crash():
     schema = {"max_items": 5, "required": ["n"], "fields": {"n": {"type": "int", "min": 0, "max": 10}}}
     p = project(load_json('[{"n": 1e400}, {"n": Infinity}, {"n": 7}]'), schema)
     assert [r["n"] for r in p.rows] == [7] and p.violations >= 2
+
+
+@pytest.mark.parametrize("late, same", [
+    ("2027-05-04T24:00:00", "2027-05-05T00:00:00"), ("2027-05-04 24:00", "2027-05-05"), ("20270504T2400", "2027-05-05"),
+    ("2027-05-04T24:00:00+02:00", "2027-05-05T00:00:00+02:00"), ("2027-12-31T24:00Z", "2028-01-01T00:00Z"),
+    ("2027-05-04T24:00:00.000", "2027-05-05"), ("2027-05-04T24:01", None), ("2027-05-04T24:00:01", None)])
+def test_a_day_that_ends_at_24_00_is_the_next_midnight_on_every_python(late, same):
+    assert parse_when(late) == (same and parse_when(same))

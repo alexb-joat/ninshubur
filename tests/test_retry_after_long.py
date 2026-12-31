@@ -19,7 +19,7 @@ from ninshubur.explorer import cycle
 from ninshubur.fetch import RETRY_AFTER_MAX_S, HostGate, HostHeld
 from ninshubur.logs import read_jsonl
 from ninshubur.pace import SharedPace, pace_path
-from tests.conftest import DEFAULT_SOURCES, NOW, Env, write_config
+from tests.conftest import DEFAULT_SOURCES, NOW, Env, needs_linux, write_config
 from tests.test_explorer_network_wait import answers, cli, setup  # noqa: F401  (cli is a fixture)
 from tests.test_fetch import HOST, SPEC, SRC, Clock, make, run
 
@@ -259,6 +259,7 @@ def test_a_seen_time_of_minus_infinity_does_not_drop_the_wait_when_another_host_
     assert pace.held_until(HOST) == clock.t + 30 * 86400
 
 
+@needs_linux
 def test_one_unreadable_wait_is_not_said_to_stop_every_site(cli, home, monkeypatch):  # noqa: F811
     monkeypatch.setattr("ninshubur.explorer.sandbox.Sandbox.unavailable", lambda self: None)
     cli("explore", "offer", "https://ex.org/a")
@@ -301,6 +302,7 @@ def test_health_reports_stored_waits_that_cannot_be_read(home):
     assert pace_path(home).read_bytes() == DAMAGE
 
 
+@needs_linux
 @pytest.mark.parametrize("broken", [True, False])
 def test_explore_run_ends_with_an_error_when_no_wait_can_be_read(cli, home, monkeypatch, broken):  # noqa: F811
     cli("explore", "offer", "https://ex.org/a")
@@ -313,6 +315,7 @@ def test_explore_run_ends_with_an_error_when_no_wait_can_be_read(cli, home, monk
     assert ("rename it" in out and str(pace_path(home)) in out) is broken
 
 
+@needs_linux
 @pytest.mark.parametrize("broken", [True, False])
 def test_explore_status_says_when_the_stored_waits_cannot_be_read(cli, home, monkeypatch, broken):  # noqa: F811
     monkeypatch.setattr("ninshubur.explorer.sandbox.Sandbox.unavailable", lambda self: None)

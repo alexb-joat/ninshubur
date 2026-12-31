@@ -13,6 +13,7 @@ import pytest
 
 from ninshubur import orders
 from ninshubur.__main__ import main
+from tests.conftest import needs_linux
 from tests.test_orders import COURSES
 from tests.test_web_orders import get, page, put  # noqa: F401 — page is a fixture
 
@@ -52,6 +53,7 @@ def test_a_file_with_a_value_that_cannot_be_read_is_refused_in_one_plain_line(ho
     bad["bad-a.yaml"].encode()                          # it can be printed
 
 
+@needs_linux
 @pytest.mark.parametrize("case", ["a date that does not exist", "a list as a type", "half a character"])
 def test_the_other_orders_still_list_preview_and_run_beside_a_bad_file(home, page, capsys, case):  # noqa: F811
     old, new, says = CASES[case]

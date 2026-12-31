@@ -11,6 +11,7 @@ import sys
 import time
 
 import httpx
+import pytest
 
 from ninshubur import demo, health
 from tests.test_admission_cli import cli, records  # noqa: F401 - fixtures and helpers
@@ -66,6 +67,7 @@ def test_the_demos_planted_warning_says_so_and_names_something_that_works_there(
     assert "planted" in said and "Look now on fernhill-jobs" in said and "sources review" not in said, said
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows can't wait on a pipe with select")
 def test_the_page_address_is_printed_at_once_into_a_pipe(tmp_path):
     env = {**os.environ, "NINSHUBUR_HOME": str(tmp_path / "nh"), "HOME": str(tmp_path)}
     env.pop("PYTHONUNBUFFERED", None)

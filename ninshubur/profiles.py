@@ -156,7 +156,7 @@ def profiles_path(home: Path | None = None) -> Path | None:
         raise ProfileError(f"NINSHUBUR_PROFILES names {Path(env).expanduser().absolute()}, and there is no such file; correct the path, "
                            "or unset NINSHUBUR_PROFILES to use profiles.yaml in the data folder")
     for c in ([Path(env).expanduser()] if env else []) + [(home or data_home()) / "profiles.yaml", Path("profiles.yaml")]:
-        if c.is_file():
+        if os.path.isfile(c):  # not c.is_file(): before Python 3.14 that raises for a folder that can't be read
             return c
     return None
 

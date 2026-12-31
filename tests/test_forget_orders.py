@@ -15,6 +15,7 @@ from ninshubur.explorer.handoff import out_dir
 from ninshubur.forget_orders import Person
 from ninshubur.logs import read_jsonl
 from ninshubur.ordersheet import render, rows_of
+from tests.conftest import needs_linux
 from tests.test_order_list_and_page import LIST, NOW, order, read, thing  # noqa: F401 - fixtures
 
 GONE = ["Ottilie Vanterpool", "Bramwell Quist", "Saoirse Pendlebury", "Ignatius Fairclough", "Temperance Okwuosa",
@@ -52,6 +53,7 @@ def filled(home, read, order):  # noqa: F811
     return read, sheet
 
 
+@needs_linux
 def test_the_preview_says_how_many_rows_of_which_order_and_changes_nothing(home, filled, capsys):
     read, _ = filled  # noqa: F811
     before = _everything(read.conn, home)
@@ -62,6 +64,7 @@ def test_the_preview_says_how_many_rows_of_which_order_and_changes_nothing(home,
     assert _everything(read.conn, home) == before
 
 
+@needs_linux
 def test_fifteen_people_go_and_fifteen_similar_names_stay(home, filled):
     read, sheet = filled  # noqa: F811
     keep = [r for r in _state(read.conn) if json.loads(r["attrs"])["fields"]["publisher"] in STAY]
@@ -82,6 +85,7 @@ def test_fifteen_people_go_and_fifteen_similar_names_stay(home, filled):
         assert other in left
 
 
+@needs_linux
 def test_a_name_inside_a_longer_text_is_replaced_and_the_row_stays(home, read, order):  # noqa: F811
     read(LIST, thing("Recital by Ottilie Vanterpool", publisher="Harbour Joinery"))
     read(LIST, thing("Recital by Ottilie Vanterpool-Reyes", publisher="Harbour Joinery"))
@@ -89,6 +93,7 @@ def test_a_name_inside_a_longer_text_is_replaced_and_the_row_stays(home, read, o
     assert sorted(r["title"] for r in _state(read.conn)) == ["Recital by Ottilie Vanterpool-Reyes", "Recital by [removed]"]
 
 
+@needs_linux
 def test_an_older_value_that_named_the_person_goes(home, read, order):  # noqa: F811
     read(LIST, thing("Oak bench", publisher="Ottilie Vanterpool"))
     read(LIST, thing("Oak bench", publisher="Harbour Joinery"))
@@ -97,6 +102,7 @@ def test_an_older_value_that_named_the_person_goes(home, read, order):  # noqa: 
     assert "Vanterpool" not in _everything(read.conn, home)
 
 
+@needs_linux
 def test_a_row_of_a_forgotten_person_read_again_is_not_stored(home, read, order):  # noqa: F811
     read(LIST, thing("Oak bench", publisher="Ottilie Vanterpool"))
     assert main(["forget", "person", "Ottilie Vanterpool", "--yes"]) == 0
@@ -104,6 +110,7 @@ def test_a_row_of_a_forgotten_person_read_again_is_not_stored(home, read, order)
     assert [r["title"] for r in _state(read.conn)] == ["Pine stool"]
 
 
+@needs_linux
 def test_main_goes_on_reading_the_hand_off_file_at_the_same_line(home, read, order):  # noqa: F811
     read(LIST, thing("Oak bench", publisher="Ottilie Vanterpool"), thing("Pine stool", f"{LIST}/pine", publisher="Harbour Joinery"))
     assert main(["forget", "person", "Ottilie Vanterpool", "--yes"]) == 0
@@ -115,6 +122,7 @@ def test_main_goes_on_reading_the_hand_off_file_at_the_same_line(home, read, ord
     assert not [e for e in read_jsonl(home / "explorer" / "logs" / "explorer.jsonl") if e.get("event") == "explorer_inbox_reset"]
 
 
+@needs_linux
 def test_an_item_list_under_feeds_loses_the_persons_rows_only(home, read, order):  # noqa: F811
     read(LIST, thing("Recital 1", publisher="Ottilie Vanterpool"), thing("Recital 2", f"{LIST}/2", publisher="Ottilie Vanterpool-Reyes"))
     assert main(["export", "items", "--format", "csv"]) == 0
@@ -131,6 +139,7 @@ def test_one_name_in_a_list_of_two_keeps_the_row(home, read, order):  # noqa: F8
     assert p.scrub_all(fields)["speakers"] == ["[removed]", "Bramwell Quist"]
 
 
+@needs_linux
 def test_every_row_is_shown_with_what_matched_before_the_yes(home, read, order, capsys):  # noqa: F811
     for n in range(25):
         read(LIST, thing(f"Recital {n}", publisher="Ottilie Vanterpool", price=1.0))
@@ -141,6 +150,7 @@ def test_every_row_is_shown_with_what_matched_before_the_yes(home, read, order, 
     assert all(f"'Recital {n}'" in out for n in range(25))
 
 
+@needs_linux
 def test_a_one_word_name_lists_order_rows_and_deletes_and_blocks_none(home, read, order, capsys):  # noqa: F811
     read(LIST, thing("Guide to bridges", publisher="Paris", price=1.0))
     read(LIST, thing("Guide to bridges", publisher="Paris", price=2.0))

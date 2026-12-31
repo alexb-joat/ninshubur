@@ -17,7 +17,9 @@ from ninshubur.explorer.reach.orders import Running
 from ninshubur.logs import JsonlLog
 from ninshubur.orders import records_since
 from ninshubur.results import order_table
-from tests.conftest import NOW, write_config
+from tests.conftest import NOW, needs_linux, write_config
+
+pytestmark = needs_linux  # it drives the explorer or reads its hand-off files
 
 HALL = "hall.example"
 SITE = f"https://{HALL}"

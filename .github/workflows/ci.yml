@@ -19,7 +19,7 @@ jobs:
         os: [ubuntu-latest, windows-2025]
         python: ["3.11", "3.13", "3.14"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 45  # Windows did about 9,000 of 14,700 tests in 20 min (31 Dec)
     steps:
       # Actions pinned to full commit SHAs (tags can be moved; SHAs can't).
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0

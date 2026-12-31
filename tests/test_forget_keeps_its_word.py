@@ -12,7 +12,7 @@ from ninshubur import erase
 from ninshubur.companies import Resolver
 from ninshubur.db import one, rows
 from tests import test_erase
-from tests.conftest import NOW
+from tests.conftest import NOW, needs_linux
 
 env, cli = test_erase.env, test_erase.cli   # the fixtures, bound here so the linter sees no redefinition
 _cells, _names, _note, _recrawl = test_erase._cells, test_erase._names, test_erase._note, test_erase._recrawl
@@ -233,6 +233,7 @@ def _read_inbox(env, *recs):
     return handoff.read_inbox(env.conn, env.policy, env.cfg, env.home, now=lambda: NOW)
 
 
+@needs_linux
 def test_a_forgotten_companys_posting_the_explorer_finds_is_not_stored_again(env):
     assert _read_inbox(env, _job("Quillfeather Works"), _job("Other Works", "Painter")).stored == 2
     sid = _note(env.conn, "Quillfeather Works")

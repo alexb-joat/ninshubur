@@ -13,10 +13,12 @@ from ninshubur import ordercli, orders, results, webstate
 from ninshubur.__main__ import main
 from ninshubur.explorer import frontier, store
 from ninshubur.explorer.reach import orders as orderreach
+from tests.conftest import needs_linux
 from tests.test_order_any_topic import machine  # noqa: F401
 from tests.test_order_hostile_names import LEFT_OUT, SITE, STOPPED, printed, ran
 
 
+@needs_linux
 def test_entries_that_would_not_be_records_are_not_counted(tmp_path, monkeypatch, request, capsys):
     samples = tmp_path / "samples"
     shutil.copytree(t.SAMPLES, samples)
@@ -73,6 +75,7 @@ def agree(m, capsys, tmp_path) -> tuple[int, list[str]]:
     return lost["records"], lost["lines"]
 
 
+@needs_linux
 def test_a_stopped_page_counts_its_records_in_every_view(tmp_path, monkeypatch, request, capsys):
     name, code = STOPPED["markup"]
     m = ran(tmp_path, monkeypatch, request, name)
@@ -85,6 +88,7 @@ def test_a_stopped_page_counts_its_records_in_every_view(tmp_path, monkeypatch, 
     assert "gave nothing, as a detector" in printed(capsys, "show", t.LOOMS["id"])[0]
 
 
+@needs_linux
 def test_the_count_stays_after_the_site_is_reopened(tmp_path, monkeypatch, request, capsys):
     m = ran(tmp_path, monkeypatch, request, STOPPED["markup"][0])
     assert main(["explore", "reopen", SITE]) == 0
@@ -92,6 +96,7 @@ def test_the_count_stays_after_the_site_is_reopened(tmp_path, monkeypatch, reque
     assert n == 6 and "was stopped" not in lines[0]
 
 
+@needs_linux
 def test_flagged_records_are_in_the_panel_too(tmp_path, monkeypatch, request, capsys):
     m = ran(tmp_path, monkeypatch, request, LEFT_OUT)
     n, lines = agree(m, capsys, tmp_path)

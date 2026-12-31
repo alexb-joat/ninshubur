@@ -275,4 +275,6 @@ def test_the_provider_facts_file_is_private_like_every_export(home):
     from ninshubur.export_facts import export_provider_facts
     env, _ = built_env(home)
     path = export_provider_facts(env.conn, home, NOW)
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600 and path.read_text(encoding="utf-8").endswith("}\n")
+    assert path.read_text(encoding="utf-8").endswith("}\n")
+    if os.name == "posix":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
